@@ -4,24 +4,46 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sonic934.jbdbms.alerts.AlertConfig
+import com.sonic934.jbdbms.alerts.AlertEngine
+import com.sonic934.jbdbms.analytics.BatteryMath
+import com.sonic934.jbdbms.analytics.CellSagEstimator
+import com.sonic934.jbdbms.analytics.CellSessionStats
+import com.sonic934.jbdbms.analytics.ChartBuffer
+import com.sonic934.jbdbms.analytics.ChartSample
+import com.sonic934.jbdbms.analytics.SessionStats
+import com.sonic934.jbdbms.analytics.TripStats
 import com.sonic934.jbdbms.ble.BlePermissions
 import com.sonic934.jbdbms.ble.BleScanner
 import com.sonic934.jbdbms.ble.GattTransport
 import com.sonic934.jbdbms.ble.JbdClient
 import com.sonic934.jbdbms.ble.ScannedDevice
 import com.sonic934.jbdbms.data.AppPreferences
+import com.sonic934.jbdbms.data.EepromProfile
+import com.sonic934.jbdbms.data.EepromProfileStore
+import com.sonic934.jbdbms.data.EventHistoryStore
+import com.sonic934.jbdbms.data.GpsTracker
+import com.sonic934.jbdbms.data.HistoryEvent
+import com.sonic934.jbdbms.data.SavedBmsDevice
+import com.sonic934.jbdbms.data.SavedDeviceStore
 import com.sonic934.jbdbms.data.TelemetryRecorder
 import com.sonic934.jbdbms.demo.DemoTransport
+import com.sonic934.jbdbms.ota.GithubRelease
+import com.sonic934.jbdbms.ota.OtaUpdater
+import com.sonic934.jbdbms.pdf.DiagnosticPdf
 import com.sonic934.jbdbms.protocol.BasicInfo
 import com.sonic934.jbdbms.protocol.CellVoltages
 import com.sonic934.jbdbms.protocol.EepromCatalog
 import com.sonic934.jbdbms.protocol.EepromDiff
 import com.sonic934.jbdbms.protocol.EepromDiffItem
 import com.sonic934.jbdbms.protocol.EepromJson
+import com.sonic934.jbdbms.protocol.EepromPresets
+import com.sonic934.jbdbms.protocol.EepromStrings
 import com.sonic934.jbdbms.protocol.HardwareInfo
 import com.sonic934.jbdbms.protocol.JbdTransport
 import com.sonic934.jbdbms.protocol.MosfetMask
 import com.sonic934.jbdbms.protocol.PacketLogEntry
+import com.sonic934.jbdbms.service.BmsForegroundService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +61,7 @@ data class BmsUiState(
     val deviceAddress: String = "",
     val scanning: Boolean = false,
     val devices: List<ScannedDevice> = emptyList(),
+    val savedDevices: List<SavedBmsDevice> = emptyList(),
     val filterJbdOnly: Boolean = true,
     val autoReconnect: Boolean = true,
     val pollIntervalMs: Long = 1000L,
@@ -54,49 +77,87 @@ data class BmsUiState(
     val eepromBusy: Boolean = false,
     val eepromProgress: Float = 0f,
     val eepromMessage: String = "",
+    val btNameOriginal: String = "",
+    val btNameEdited: String = "",
+    val barcodeOriginal: String = "",
+    val barcodeEdited: String = "",
+    val profiles: List<EepromProfile> = emptyList(),
     val packetLog: List<PacketLogEntry> = emptyList(),
     val recording: Boolean = false,
     val recordedRows: Int = 0,
-    val darkThemeOverride: Boolean? = null,
+    val darkThemeOverride: Boolean? = true,
     val lastCsvPath: String? = null,
+    val lastPdfPath: String? = null,
+    val session: SessionStats = SessionStats(),
+    val chartSamples: List<ChartSample> = emptyList(),
+    val chartWindowMs: Long = 60_000L,
+    val cellSession: CellSessionStats? = null,
+    val trip: TripStats = TripStats(),
+    val speedKmh: Double = 0.0,
+    val remainingWh: Double = 0.0,
+    val timeToEmpty: String = "—",
+    val timeToFull: String = "—",
+    val history: List<HistoryEvent> = emptyList(),
+    val alertConfig: AlertConfig = AlertConfig(),
+    val backgroundService: Boolean = false,
+    val githubToken: String = "",
+    val autoCheckUpdates: Boolean = true,
+    val otaBusy: Boolean = false,
+    val otaProgress: Float = 0f,
+    val otaMessage: String = "",
+    val availableRelease: GithubRelease? = null,
+    val showUpdateDialog: Boolean = false,
+    val appVersion: String = "1.1.0",
 )
 
 class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
     private val scanner = BleScanner(application)
     private val recorder = TelemetryRecorder()
+    private val deviceStore = SavedDeviceStore(application)
+    private val profileStore = EepromProfileStore(application)
+    private val historyStore = EventHistoryStore(application)
+    private val gps = GpsTracker(application)
+    private val ota = OtaUpdater(application)
+    private val alerts = AlertEngine()
+    private val charts = ChartBuffer()
 
     private val _state = MutableStateFlow(
         BmsUiState(
             filterJbdOnly = prefs.filterJbdOnly,
             autoReconnect = prefs.autoReconnect,
             pollIntervalMs = prefs.pollIntervalMs,
-            darkThemeOverride = prefs.darkTheme,
+            darkThemeOverride = prefs.darkTheme ?: true,
             permissionsGranted = BlePermissions.granted(application),
             bluetoothEnabled = scanner.bluetoothEnabled(),
+            savedDevices = deviceStore.all(),
+            profiles = profileStore.all(),
+            history = historyStore.all().reversed(),
+            alertConfig = prefs.alertConfig,
+            backgroundService = prefs.backgroundService,
+            githubToken = prefs.githubToken,
+            autoCheckUpdates = prefs.autoCheckUpdates,
+            session = SessionStats().reset(),
         ),
     )
     val state: StateFlow<BmsUiState> = _state
 
     private var client: JbdClient? = null
     private var transport: JbdTransport? = null
+    private var demoTransport: DemoTransport? = null
     private var pollJob: Job? = null
     private var scanJob: Job? = null
     private var reconnectJob: Job? = null
     private var userDisconnected = false
     private var eepromSession = false
+    private var lastSampleMs = 0L
+    private var prevCells: IntArray? = null
+    private var prevCurrent: Double? = null
 
     init {
-        viewModelScope.launch {
-            scanner.devices.collect { list ->
-                _state.update { it.copy(devices = list) }
-            }
-        }
-        viewModelScope.launch {
-            scanner.scanning.collect { scanning ->
-                _state.update { it.copy(scanning = scanning) }
-            }
-        }
+        viewModelScope.launch { scanner.devices.collect { list -> _state.update { it.copy(devices = list) } } }
+        viewModelScope.launch { scanner.scanning.collect { scanning -> _state.update { it.copy(scanning = scanning) } } }
+        if (prefs.autoCheckUpdates) checkUpdates(manual = false)
     }
 
     fun refreshPermissions() {
@@ -109,24 +170,21 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setFilterJbdOnly(value: Boolean) {
-        prefs.filterJbdOnly = value
-        _state.update { it.copy(filterJbdOnly = value) }
-    }
+    fun setFilterJbdOnly(value: Boolean) { prefs.filterJbdOnly = value; _state.update { it.copy(filterJbdOnly = value) } }
+    fun setAutoReconnect(value: Boolean) { prefs.autoReconnect = value; _state.update { it.copy(autoReconnect = value) } }
+    fun setPollInterval(ms: Long) { prefs.pollIntervalMs = ms; _state.update { it.copy(pollIntervalMs = ms) } }
+    fun setDarkTheme(value: Boolean?) { prefs.darkTheme = value; _state.update { it.copy(darkThemeOverride = value ?: true) } }
+    fun setChartWindow(ms: Long) { _state.update { it.copy(chartWindowMs = ms, chartSamples = charts.window(ms)) } }
+    fun setGithubToken(value: String) { prefs.githubToken = value; _state.update { it.copy(githubToken = value) } }
+    fun setAutoCheckUpdates(value: Boolean) { prefs.autoCheckUpdates = value; _state.update { it.copy(autoCheckUpdates = value) } }
+    fun setAlertConfig(config: AlertConfig) { prefs.alertConfig = config; _state.update { it.copy(alertConfig = config) } }
 
-    fun setAutoReconnect(value: Boolean) {
-        prefs.autoReconnect = value
-        _state.update { it.copy(autoReconnect = value) }
-    }
-
-    fun setPollInterval(ms: Long) {
-        prefs.pollIntervalMs = ms
-        _state.update { it.copy(pollIntervalMs = ms) }
-    }
-
-    fun setDarkTheme(value: Boolean?) {
-        prefs.darkTheme = value
-        _state.update { it.copy(darkThemeOverride = value) }
+    fun setBackgroundService(enabled: Boolean) {
+        prefs.backgroundService = enabled
+        _state.update { it.copy(backgroundService = enabled) }
+        val app = getApplication<Application>()
+        if (enabled && _state.value.connected) BmsForegroundService.start(app, liveNotificationText())
+        if (!enabled) BmsForegroundService.stop(app)
     }
 
     fun startScan() {
@@ -147,32 +205,35 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stopScan() {
-        scanJob?.cancel()
-        scanner.stop()
-    }
+    fun stopScan() { scanJob?.cancel(); scanner.stop() }
 
     fun connectDemo() {
         viewModelScope.launch {
-            connectInternal(
-                transport = DemoTransport(),
-                name = "Демо SP14S004 13S",
-                address = "DEMO:SP14S004",
-                demo = true,
-            )
+            val demo = DemoTransport()
+            demoTransport = demo
+            connectInternal(demo, "Демо SP14S004 13S", "DEMO:SP14S004", true)
         }
     }
 
     fun connectDevice(device: ScannedDevice) {
         viewModelScope.launch {
-            val app = getApplication<Application>()
-            connectInternal(
-                transport = GattTransport(app, device.address),
-                name = device.name,
-                address = device.address,
-                demo = false,
-            )
+            demoTransport = null
+            connectInternal(GattTransport(getApplication(), device.address), device.name, device.address, false)
         }
+    }
+
+    fun connectSaved(device: SavedBmsDevice) {
+        connectDevice(ScannedDevice(device.customName.ifBlank { device.bleName }, device.address, 0, true))
+    }
+
+    fun renameSaved(address: String, name: String) {
+        deviceStore.rename(address, name)
+        _state.update { it.copy(savedDevices = deviceStore.all()) }
+    }
+
+    fun forgetSaved(address: String) {
+        deviceStore.remove(address)
+        _state.update { it.copy(savedDevices = deviceStore.all()) }
     }
 
     fun disconnect() {
@@ -181,9 +242,8 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { disconnectInternal("Отключено пользователем") }
     }
 
-    fun clearError() {
-        _state.update { it.copy(error = null) }
-    }
+    fun clearError() { _state.update { it.copy(error = null) } }
+    fun dismissUpdate() { _state.update { it.copy(showUpdateDialog = false) } }
 
     fun toggleCharge(enable: Boolean) {
         val info = _state.value.basicInfo ?: return
@@ -194,6 +254,23 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         val info = _state.value.basicInfo ?: return
         setMosfets(chargeOn = info.fet.chargeEnabled, dischargeOn = enable)
     }
+
+    fun resetSession() {
+        charts.clear()
+        prevCells = null
+        prevCurrent = null
+        _state.update { it.copy(session = SessionStats().reset(), cellSession = null, chartSamples = emptyList()) }
+        logEvent("session", "Счётчик сессии сброшен")
+    }
+
+    fun startTrip() {
+        gps.start()
+        _state.update { it.copy(trip = it.trip.copy(running = true)) }
+        logEvent("trip", "Поездка начата")
+    }
+
+    fun pauseTrip() { _state.update { it.copy(trip = it.trip.copy(running = false)) } }
+    fun resetTrip() { _state.update { it.copy(trip = TripStats()) } }
 
     fun readEeprom() {
         viewModelScope.launch {
@@ -211,17 +288,23 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 order.forEachIndexed { index, address ->
                     _state.update {
                         it.copy(
-                            eepromProgress = (index + 1f) / order.size,
+                            eepromProgress = (index + 1f) / (order.size + 2),
                             eepromMessage = "Чтение регистра 0x%02X (%d/%d)".format(address, index + 1, order.size),
                         )
                     }
                     values[address] = jbd.readEepromRegister(address)
                 }
+                val bt = runCatching { jbd.readStringRegister(EepromStrings.REG_BT_NAME) }.getOrDefault("")
+                val barcode = runCatching { jbd.readStringRegister(EepromStrings.REG_BARCODE) }.getOrDefault("")
                 jbd.exitFactoryDiscard()
                 _state.update {
                     it.copy(
                         eepromOriginal = values,
                         eepromEdited = values.toMap(),
+                        btNameOriginal = bt,
+                        btNameEdited = bt,
+                        barcodeOriginal = barcode,
+                        barcodeEdited = barcode,
                         eepromBusy = false,
                         eepromProgress = 1f,
                         eepromMessage = "Параметры прочитаны: ${values.size}",
@@ -229,9 +312,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 runCatching { jbd.exitFactoryDiscard() }
-                _state.update {
-                    it.copy(eepromBusy = false, error = e.message ?: "Ошибка чтения EEPROM", eepromMessage = "Ошибка чтения")
-                }
+                _state.update { it.copy(eepromBusy = false, error = e.message ?: "Ошибка чтения EEPROM", eepromMessage = "Ошибка чтения") }
             } finally {
                 eepromSession = false
                 resumePolling()
@@ -241,8 +322,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateEepromField(address: Int, text: String): String? {
         val def = EepromCatalog.byAddress[address] ?: return "Неизвестный регистр"
-        val parsed = EepromCatalog.parseEditorValue(def, text)
-        return parsed.fold(
+        return EepromCatalog.parseEditorValue(def, text).fold(
             onSuccess = { raw ->
                 _state.update { it.copy(eepromEdited = it.eepromEdited + (address to raw)) }
                 null
@@ -255,8 +335,67 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(eepromEdited = it.eepromEdited + (address to (raw and 0xFFFF))) }
     }
 
-    fun currentDiff(): List<EepromDiffItem> =
-        EepromDiff.compute(_state.value.eepromOriginal, _state.value.eepromEdited)
+    fun setBtName(value: String) { _state.update { it.copy(btNameEdited = value) } }
+    fun setBarcode(value: String) { _state.update { it.copy(barcodeEdited = value) } }
+
+    fun applyPreset(id: String) {
+        val preset = EepromPresets.byId(id) ?: return
+        val base = _state.value.eepromEdited.ifEmpty { _state.value.eepromOriginal }
+        if (base.isEmpty()) {
+            _state.update { it.copy(error = "Сначала прочитайте EEPROM") }
+            return
+        }
+        _state.update {
+            it.copy(
+                eepromEdited = EepromPresets.applyTo(base, preset),
+                eepromMessage = "Пресет «${preset.titleRu}» подставлен. Проверьте diff перед записью.",
+            )
+        }
+    }
+
+    fun saveProfile(name: String) {
+        if (name.isBlank()) return
+        profileStore.save(
+            EepromProfile(
+                name = name.trim(),
+                savedAtMs = System.currentTimeMillis(),
+                registers = _state.value.eepromEdited,
+                btName = _state.value.btNameEdited,
+                barcode = _state.value.barcodeEdited,
+            ),
+        )
+        _state.update { it.copy(profiles = profileStore.all(), eepromMessage = "Профиль «$name» сохранён") }
+    }
+
+    fun loadProfile(name: String) {
+        val profile = profileStore.all().find { it.name == name } ?: return
+        _state.update {
+            val merged = it.eepromEdited.toMutableMap()
+            merged.putAll(profile.registers)
+            it.copy(
+                eepromEdited = merged,
+                btNameEdited = profile.btName.ifBlank { it.btNameEdited },
+                barcodeEdited = profile.barcode.ifBlank { it.barcodeEdited },
+                eepromMessage = "Профиль «$name» загружен в редактор",
+            )
+        }
+    }
+
+    fun deleteProfile(name: String) {
+        profileStore.delete(name)
+        _state.update { it.copy(profiles = profileStore.all()) }
+    }
+
+    fun currentDiff(): List<EepromDiffItem> {
+        val numeric = EepromDiff.compute(_state.value.eepromOriginal, _state.value.eepromEdited).toMutableList()
+        if (_state.value.btNameEdited != _state.value.btNameOriginal) {
+            numeric += EepromDiffItem(0xA1, "Имя Bluetooth", _state.value.btNameOriginal, _state.value.btNameEdited, "")
+        }
+        if (_state.value.barcodeEdited != _state.value.barcodeOriginal) {
+            numeric += EepromDiffItem(0xA2, "Штрихкод", _state.value.barcodeOriginal, _state.value.barcodeEdited, "")
+        }
+        return numeric
+    }
 
     fun writeEepromChanges() {
         viewModelScope.launch {
@@ -272,43 +411,55 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 jbd.enterFactory()
                 diff.forEachIndexed { index, item ->
-                    val raw = _state.value.eepromEdited[item.address] ?: return@forEachIndexed
                     _state.update {
                         it.copy(
                             eepromProgress = (index + 1f) / (diff.size + 2),
                             eepromMessage = "Запись 0x%02X %s".format(item.address, item.titleRu),
                         )
                     }
-                    jbd.writeEepromRegister(item.address, raw)
+                    when (item.address) {
+                        0xA1 -> jbd.writeStringRegister(0xA1, _state.value.btNameEdited)
+                        0xA2 -> jbd.writeStringRegister(0xA2, _state.value.barcodeEdited)
+                        else -> {
+                            val raw = _state.value.eepromEdited[item.address] ?: return@forEachIndexed
+                            jbd.writeEepromRegister(item.address, raw)
+                        }
+                    }
                 }
                 jbd.exitFactorySave()
                 _state.update { it.copy(eepromMessage = "Повторное чтение для проверки…") }
                 jbd.enterFactory()
                 val verified = linkedMapOf<Int, Int>()
-                EepromCatalog.readOrder.forEach { address ->
-                    verified[address] = jbd.readEepromRegister(address)
-                }
+                EepromCatalog.readOrder.forEach { address -> verified[address] = jbd.readEepromRegister(address) }
+                val bt = runCatching { jbd.readStringRegister(0xA1) }.getOrDefault(_state.value.btNameEdited)
+                val barcode = runCatching { jbd.readStringRegister(0xA2) }.getOrDefault(_state.value.barcodeEdited)
                 jbd.exitFactoryDiscard()
-                val mismatches = diff.filter { verified[it.address] != _state.value.eepromEdited[it.address] }
+                val mismatches = diff.filter {
+                    when (it.address) {
+                        0xA1 -> bt != _state.value.btNameEdited
+                        0xA2 -> barcode != _state.value.barcodeEdited
+                        else -> verified[it.address] != _state.value.eepromEdited[it.address]
+                    }
+                }
                 _state.update {
                     it.copy(
                         eepromOriginal = verified,
                         eepromEdited = verified.toMap(),
+                        btNameOriginal = bt,
+                        btNameEdited = bt,
+                        barcodeOriginal = barcode,
+                        barcodeEdited = barcode,
                         eepromBusy = false,
                         eepromProgress = 1f,
-                        eepromMessage = if (mismatches.isEmpty()) {
-                            "Запись подтверждена, параметры совпадают"
-                        } else {
-                            "Запись выполнена, но ${mismatches.size} регистров не совпали"
-                        },
+                        eepromMessage = if (mismatches.isEmpty()) "Запись подтверждена, параметры совпадают"
+                        else "Запись выполнена, но ${mismatches.size} регистров не совпали",
                         error = if (mismatches.isEmpty()) it.error else "Проверка EEPROM: есть расхождения",
                     )
                 }
+                logEvent("eeprom", "EEPROM записан, изменений: ${diff.size}")
             } catch (e: Exception) {
                 runCatching { jbd.exitFactoryDiscard() }
-                _state.update {
-                    it.copy(eepromBusy = false, error = e.message ?: "Ошибка записи EEPROM")
-                }
+                _state.update { it.copy(eepromBusy = false, error = e.message ?: "Ошибка записи EEPROM") }
             } finally {
                 eepromSession = false
                 resumePolling()
@@ -318,8 +469,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportEepromJson(): String {
         val regs = _state.value.eepromEdited.ifEmpty { _state.value.eepromOriginal }
-        val model = _state.value.hardware?.model ?: "SP14S004"
-        return EepromJson.export(regs, model)
+        return EepromJson.export(regs, _state.value.hardware?.model ?: "SP14S004")
     }
 
     fun importEepromJson(text: String) {
@@ -335,10 +485,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startRecording() {
-        recorder.start()
-        _state.update { it.copy(recording = true, recordedRows = 0) }
-    }
+    fun startRecording() { recorder.start(); _state.update { it.copy(recording = true, recordedRows = 0) } }
 
     fun stopRecording(): File? {
         recorder.stop()
@@ -348,19 +495,84 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         return file
     }
 
-    fun clearLog() {
-        _state.update { it.copy(packetLog = emptyList()) }
+    fun exportPdf(): File {
+        val file = File(getApplication<Application>().cacheDir, "jbd-diagnostic.pdf")
+        DiagnosticPdf.write(
+            file = file,
+            hardware = _state.value.hardware,
+            info = _state.value.basicInfo,
+            cells = _state.value.cells,
+            eeprom = _state.value.eepromEdited.ifEmpty { _state.value.eepromOriginal },
+            btName = _state.value.btNameEdited,
+            barcode = _state.value.barcodeEdited,
+        )
+        _state.update { it.copy(lastPdfPath = file.absolutePath) }
+        return file
     }
 
-    fun readUriText(uri: Uri): String {
-        return getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: ""
-    }
+    fun clearLog() { _state.update { it.copy(packetLog = emptyList()) } }
+    fun clearHistory() { historyStore.clear(); _state.update { it.copy(history = emptyList()) } }
+
+    fun readUriText(uri: Uri): String =
+        getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
 
     fun writeUriText(uri: Uri, text: String) {
-        getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
+        getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+    }
+
+    fun checkUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            _state.update { it.copy(otaBusy = true, otaMessage = "Проверка обновлений…") }
+            try {
+                val release = ota.fetchLatest(_state.value.githubToken)
+                val newer = release.isNewerThan(currentVersionName())
+                _state.update {
+                    it.copy(
+                        otaBusy = false,
+                        availableRelease = release,
+                        showUpdateDialog = newer,
+                        otaMessage = if (newer) "Доступна версия ${release.tag}" else "Установлена актуальная версия",
+                    )
+                }
+                if (manual && !newer) _state.update { it.copy(otaMessage = "Обновлений нет. Текущая версия ${currentVersionName()}") }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        otaBusy = false,
+                        otaMessage = e.message ?: "Не удалось проверить обновления",
+                        error = if (manual) e.message else it.error,
+                    )
+                }
+            }
         }
+    }
+
+    fun downloadAndInstallUpdate() {
+        viewModelScope.launch {
+            val release = _state.value.availableRelease ?: return@launch
+            _state.update { it.copy(otaBusy = true, otaProgress = 0f, otaMessage = "Скачивание обновления…") }
+            try {
+                val apk = ota.downloadApk(release, _state.value.githubToken) { progress ->
+                    _state.update { it.copy(otaProgress = progress) }
+                }
+                if (!ota.canInstallPackages()) {
+                    getApplication<Application>().startActivity(ota.installPermissionIntent())
+                    _state.update { it.copy(otaBusy = false, otaMessage = "Разрешите установку из этого источника и повторите") }
+                    return@launch
+                }
+                getApplication<Application>().startActivity(ota.installIntent(apk))
+                _state.update { it.copy(otaBusy = false, otaMessage = "Откройте установщик Android") }
+            } catch (e: Exception) {
+                _state.update { it.copy(otaBusy = false, error = e.message ?: "Ошибка загрузки обновления") }
+            }
+        }
+    }
+
+    private fun currentVersionName(): String = try {
+        val pkg = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
+        pkg.versionName ?: "1.1.0"
+    } catch (_: Exception) {
+        "1.1.0"
     }
 
     private fun setMosfets(chargeOn: Boolean, dischargeOn: Boolean) {
@@ -369,8 +581,14 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 pausePolling()
                 jbd.setMosfet(MosfetMask.fromDesired(chargeOn, dischargeOn))
-                delay(150)
+                delay(180)
                 refreshTelemetry()
+                val info = _state.value.basicInfo
+                if (info != null && (info.fet.chargeEnabled != chargeOn || info.fet.dischargeEnabled != dischargeOn)) {
+                    _state.update { it.copy(error = "BMS не подтвердила новое состояние MOSFET") }
+                } else {
+                    logEvent("mosfet", "MOSFET: CHG ${if (chargeOn) "вкл" else "выкл"}, DSG ${if (dischargeOn) "вкл" else "выкл"}")
+                }
             } catch (e: Exception) {
                 _state.update { it.copy(error = e.message ?: "Не удалось переключить MOSFET") }
             } finally {
@@ -379,29 +597,13 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun connectInternal(
-        transport: JbdTransport,
-        name: String,
-        address: String,
-        demo: Boolean,
-    ) {
+    private suspend fun connectInternal(transport: JbdTransport, name: String, address: String, demo: Boolean) {
         userDisconnected = false
         stopScan()
         disconnectInternal("Переподключение")
-        _state.update {
-            it.copy(
-                connecting = true,
-                demoMode = demo,
-                deviceName = name,
-                deviceAddress = address,
-                status = "Подключение…",
-                error = null,
-            )
-        }
+        _state.update { it.copy(connecting = true, demoMode = demo, deviceName = name, deviceAddress = address, status = "Подключение…", error = null) }
         val jbd = JbdClient(transport) { entry ->
-            _state.update { current ->
-                current.copy(packetLog = (current.packetLog + entry).takeLast(400))
-            }
+            _state.update { current -> current.copy(packetLog = (current.packetLog + entry).takeLast(400)) }
         }
         try {
             jbd.connect()
@@ -409,35 +611,25 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             this.transport = transport
             this.client = jbd
             if (!demo) prefs.lastAddress = address
-            _state.update {
-                it.copy(
-                    connected = true,
-                    connecting = false,
-                    hardware = hardware,
-                    status = "Подключено: $name",
-                )
-            }
+            _state.update { it.copy(connected = true, connecting = false, hardware = hardware, status = "Подключено: $name") }
+            logEvent("connect", "Подключено: $name")
             refreshTelemetry()
             startPolling()
+            if (_state.value.backgroundService) BmsForegroundService.start(getApplication(), liveNotificationText())
         } catch (e: Exception) {
             runCatching { jbd.disconnect() }
-            _state.update {
-                it.copy(
-                    connected = false,
-                    connecting = false,
-                    error = e.message ?: "Ошибка подключения",
-                    status = "Ошибка подключения",
-                )
-            }
+            _state.update { it.copy(connected = false, connecting = false, error = e.message ?: "Ошибка подключения", status = "Ошибка подключения") }
         }
     }
 
     private suspend fun disconnectInternal(status: String) {
         pollJob?.cancel()
         pollJob = null
+        gps.stop()
         runCatching { client?.disconnect() }
         client = null
         transport = null
+        BmsForegroundService.stop(getApplication())
         _state.update {
             it.copy(
                 connected = false,
@@ -457,6 +649,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                         refreshTelemetry()
                     } catch (e: Exception) {
                         _state.update { it.copy(error = e.message ?: "Потеря телеметрии", status = "Связь потеряна") }
+                        logEvent("disconnect", "Связь потеряна")
                         handleDrop()
                         break
                     }
@@ -466,27 +659,89 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun pausePolling() {
-        eepromSession = true
-    }
-
-    private fun resumePolling() {
-        eepromSession = false
-    }
+    private fun pausePolling() { eepromSession = true }
+    private fun resumePolling() { eepromSession = false }
 
     private suspend fun refreshTelemetry() {
         val jbd = client ?: return
         val info = jbd.readBasicInfo()
         val cells = jbd.readCells(info.cellCount)
         recorder.append(info, cells)
+        val now = System.currentTimeMillis()
+        val dt = if (lastSampleMs == 0L) 1.0 else ((now - lastSampleMs) / 1000.0).coerceIn(0.2, 5.0)
+        lastSampleMs = now
+        val session = _state.value.session.accumulate(info.packVoltageV, info.currentA, info.powerW, cells.deltaMv, dt)
+        charts.add(ChartSample(now, info.packVoltageV, info.currentA, info.powerW, cells.deltaMv, info.temperaturesC))
+        var cellSession = CellSagEstimator.updateMinMax(_state.value.cellSession, cells.millivolts)
+        val ir = CellSagEstimator.updateIr(prevCells, cells.millivolts.toIntArray(), prevCurrent, info.currentA, cellSession.irMilliOhm)
+        cellSession = cellSession.copy(irMilliOhm = ir)
+        prevCells = cells.millivolts.toIntArray()
+        prevCurrent = info.currentA
+
+        val remainingWh = BatteryMath.remainingWh(info.residualCapacityAh, info.packVoltageV)
+        val demo = demoTransport
+        val speed = if (demo != null) demo.simulator.demoSpeedKmh else gps.speedKmh
+        var trip = _state.value.trip
+        if (trip.running) {
+            trip = if (demo != null) {
+                trip.addDemo(speed, dt, info.powerW)
+            } else {
+                val loc = gps.lastLocation
+                if (loc != null) trip.addGps(loc.latitude, loc.longitude, speed, dt, info.powerW) else trip
+            }
+        }
+
+        val alertEvents = alerts.evaluate(info, cells, _state.value.alertConfig, now)
+        alertEvents.forEach { event ->
+            logEvent(event.kind, event.messageRu)
+            BmsForegroundService.alert(getApplication(), event.messageRu, _state.value.alertConfig.sound, _state.value.alertConfig.vibrate)
+        }
+
+        if (!_state.value.demoMode && _state.value.deviceAddress.isNotBlank()) {
+            deviceStore.upsert(
+                SavedBmsDevice(
+                    address = _state.value.deviceAddress,
+                    customName = deviceStore.all().find { it.address == _state.value.deviceAddress }?.customName
+                        ?: _state.value.deviceName,
+                    bleName = _state.value.deviceName,
+                    lastSoc = info.rsocPercent,
+                    lastVoltageV = info.packVoltageV,
+                    lastSeenMs = now,
+                ),
+            )
+        }
+
         _state.update {
             it.copy(
                 basicInfo = info,
                 cells = cells,
                 recordedRows = recorder.rowCount(),
                 status = if (it.demoMode) "Демо-режим активен" else "Телеметрия обновлена",
+                session = session,
+                chartSamples = charts.window(it.chartWindowMs, now),
+                cellSession = cellSession,
+                trip = trip,
+                speedKmh = speed,
+                remainingWh = remainingWh,
+                timeToEmpty = BatteryMath.formatDuration(BatteryMath.hoursToEmpty(info.residualCapacityAh, info.currentA)),
+                timeToFull = BatteryMath.formatDuration(BatteryMath.hoursToFull(info.residualCapacityAh, info.nominalCapacityAh, info.currentA)),
+                savedDevices = deviceStore.all(),
+                history = historyStore.all().reversed(),
+                appVersion = currentVersionName(),
             )
         }
+        if (_state.value.backgroundService) BmsForegroundService.update(getApplication(), liveNotificationText())
+    }
+
+    private fun liveNotificationText(): String {
+        val info = _state.value.basicInfo ?: return "Нет соединения"
+        val temp = info.temperaturesC.firstOrNull()?.let { "%.0f°C".format(it) } ?: "—"
+        val delta = _state.value.cells?.deltaMv ?: 0
+        return "SOC ${info.rsocPercent}%  %.2f В  %+.1f А  $temp  ΔV ${delta} мВ".format(info.packVoltageV, info.currentA)
+    }
+
+    private fun logEvent(kind: String, message: String) {
+        historyStore.add(HistoryEvent(System.currentTimeMillis(), kind, message))
     }
 
     private fun handleDrop() {
@@ -496,13 +751,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             reconnectJob?.cancel()
             reconnectJob = viewModelScope.launch {
                 delay(1500)
-                val app = getApplication<Application>()
-                connectInternal(
-                    transport = GattTransport(app, snapshot.deviceAddress),
-                    name = snapshot.deviceName,
-                    address = snapshot.deviceAddress,
-                    demo = false,
-                )
+                connectInternal(GattTransport(getApplication(), snapshot.deviceAddress), snapshot.deviceName, snapshot.deviceAddress, false)
             }
         } else if (!userDisconnected && snapshot.autoReconnect && snapshot.demoMode) {
             connectDemo()

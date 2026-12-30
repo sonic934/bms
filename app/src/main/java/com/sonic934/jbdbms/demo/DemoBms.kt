@@ -27,6 +27,14 @@ class DemoBms(
     private var tick = 0
     private val cellCount = 13
     private val cellsMv = IntArray(cellCount) { 3680 + it * 3 }
+    private var residualRaw = 1860
+    private var rsoc = 62
+    private var btName = "JBD-SP14S004"
+    private var barcode = "SP14S004-13S-DEMO"
+    var demoSpeedKmh: Double = 0.0
+        private set
+    var lastCurrentA: Double = 0.0
+        private set
 
     fun handle(request: ByteArray): ByteArray {
         val tx = JbdProtocol.decodeTx(request)
@@ -57,6 +65,8 @@ class DemoBms(
                     JbdProtocol.encodeResponse(tx.register, 0, JbdParser.putU16(value))
                 }
             }
+            0xA1 -> JbdProtocol.encodeResponse(tx.register, 0, com.sonic934.jbdbms.protocol.EepromStrings.encode(btName))
+            0xA2 -> JbdProtocol.encodeResponse(tx.register, 0, com.sonic934.jbdbms.protocol.EepromStrings.encode(barcode))
             else -> JbdProtocol.encodeResponse(tx.register, JbdProtocol.STATUS_ERROR, byteArrayOf())
         }
     }
@@ -100,6 +110,14 @@ class DemoBms(
                 eeprom[tx.register] = JbdParser.u16(tx.payload, 0)
                 return JbdProtocol.encodeResponse(tx.register, 0, byteArrayOf())
             }
+            0xA1, 0xA2 -> {
+                if (!factoryMode) {
+                    return JbdProtocol.encodeResponse(tx.register, JbdProtocol.STATUS_ERROR, byteArrayOf())
+                }
+                val text = com.sonic934.jbdbms.protocol.EepromStrings.decode(tx.payload)
+                if (tx.register == 0xA1) btName = text else barcode = text
+                return JbdProtocol.encodeResponse(tx.register, 0, byteArrayOf())
+            }
         }
         return JbdProtocol.encodeResponse(tx.register, JbdProtocol.STATUS_ERROR, byteArrayOf())
     }
@@ -129,21 +147,29 @@ class DemoBms(
     private fun basicInfoPayload(): ByteArray {
         val packMv = cellsMv.sum()
         val packRaw = (packMv / 10.0).roundToInt()
+        val phase = tick % 40
         val currentA = when {
             !dischargeFetOn && !chargeFetOn -> 0.0
-            tick % 20 < 8 -> 4.2
-            else -> -6.5
+            phase < 10 -> 5.4
+            phase < 18 -> -2.2
+            phase < 28 -> -11.8
+            else -> -6.4
         }
+        lastCurrentA = currentA
+        demoSpeedKmh = if (currentA < -1.0) 18.0 + (phase % 7) else 0.0
+        if (currentA < 0) residualRaw = (residualRaw - 1).coerceAtLeast(400)
+        if (currentA > 0) residualRaw = (residualRaw + 1).coerceAtMost(3000)
+        rsoc = ((residualRaw / 3000.0) * 100.0).roundToInt().coerceIn(0, 100)
         val currentRaw = (currentA / 0.01).roundToInt()
-        val residual = 1860
+        val residual = residualRaw
         val nominal = 3000
         val cycles = eeprom[0x17] ?: 12
         val date = eeprom[0x15] ?: 0
         val maxIndex = cellsMv.indices.maxBy { cellsMv[it] }
         val balanceLow = if (cellsMv[maxIndex] - cellsMv.min() > 20) 1 shl maxIndex else 0
-        val protections = 0
-        val version = 0x20
-        val rsoc = 62
+        val protections = if (phase == 39) 0x0002 else 0
+        val version = 0x32
+        // rsoc already updated above
         var fet = 0
         if (chargeFetOn) fet = fet or 0x01
         if (dischargeFetOn) fet = fet or 0x02

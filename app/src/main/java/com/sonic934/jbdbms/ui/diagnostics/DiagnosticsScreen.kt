@@ -82,6 +82,21 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                 }
             }
         }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PDF-отчёт", fontWeight = FontWeight.SemiBold)
+                Button(onClick = {
+                    val file = viewModel.exportPdf()
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(share, "Поделиться PDF"))
+                }, enabled = state.basicInfo != null) { Text("Сформировать и отправить PDF") }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = viewModel::clearLog) { Text("Очистить лог") }
         }

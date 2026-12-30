@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.sonic934.jbdbms.protocol.ConfigFlags
 import com.sonic934.jbdbms.protocol.EepromCatalog
 import com.sonic934.jbdbms.protocol.EepromGroup
+import com.sonic934.jbdbms.protocol.EepromPresets
 import com.sonic934.jbdbms.protocol.EepromValueKind
 import com.sonic934.jbdbms.protocol.HardwareProtection
 import com.sonic934.jbdbms.ui.BmsUiState
@@ -45,6 +46,7 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
     var showDiff by remember { mutableStateOf(false) }
     var hwWarning by remember { mutableStateOf(false) }
     val fieldErrors = remember { mutableStateMapOf<Int, String>() }
+    var profileName by remember { mutableStateOf("") }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -94,6 +96,30 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                     },
                     enabled = state.connected && state.eepromOriginal.isNotEmpty() && !state.eepromBusy,
                 ) { Text("Записать в EEPROM") }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Быстрые пресеты", fontWeight = FontWeight.Bold)
+                Text("Пресет только заполняет редактор. Запись выполняется после просмотра изменений.")
+                EepromPresets.all.forEach { preset ->
+                    OutlinedButton(onClick = { viewModel.applyPreset(preset.id) }, enabled = state.eepromEdited.isNotEmpty()) {
+                        Text(preset.titleRu)
+                    }
+                }
+                OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("Имя профиля EEPROM") }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { viewModel.saveProfile(profileName) }, enabled = state.eepromEdited.isNotEmpty()) { Text("Сохранить профиль") }
+                }
+                state.profiles.forEach { profile ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.loadProfile(profile.name) }) { Text("Загрузить ${profile.name}") }
+                        OutlinedButton(onClick = { viewModel.deleteProfile(profile.name) }) { Text("Удалить") }
+                    }
+                }
+                OutlinedTextField(value = state.btNameEdited, onValueChange = viewModel::setBtName, label = { Text("Имя Bluetooth / BMS") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = state.barcodeEdited, onValueChange = viewModel::setBarcode, label = { Text("Штрихкод") }, modifier = Modifier.fillMaxWidth())
             }
         }
 

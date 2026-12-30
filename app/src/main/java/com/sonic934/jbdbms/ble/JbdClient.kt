@@ -3,6 +3,7 @@ package com.sonic934.jbdbms.ble
 import com.sonic934.jbdbms.protocol.BasicInfo
 import com.sonic934.jbdbms.protocol.CellVoltages
 import com.sonic934.jbdbms.protocol.EepromCatalog
+import com.sonic934.jbdbms.protocol.EepromStrings
 import com.sonic934.jbdbms.protocol.HardwareInfo
 import com.sonic934.jbdbms.protocol.JbdFrameAssembler
 import com.sonic934.jbdbms.protocol.JbdParser
@@ -110,6 +111,15 @@ class JbdClient(
 
     suspend fun writeEepromRegister(address: Int, raw: Int) {
         transact(JbdProtocol.encodeWrite(address, EepromCatalog.encodeRegister(raw)), address)
+    }
+
+    suspend fun readStringRegister(address: Int): String {
+        val frame = transact(JbdProtocol.encodeRead(address), address)
+        return EepromStrings.decode(frame.payload)
+    }
+
+    suspend fun writeStringRegister(address: Int, value: String) {
+        transact(JbdProtocol.encodeWrite(address, EepromStrings.encode(value)), address)
     }
 
     private suspend fun transact(request: ByteArray, register: Int): JbdRxFrame = mutex.withLock {

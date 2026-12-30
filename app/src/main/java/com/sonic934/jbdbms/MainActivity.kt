@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonic934.jbdbms.ui.BmsViewModel
@@ -20,8 +19,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
-            val dark = state.darkThemeOverride ?: isSystemInDarkTheme()
-            JbdBmsTheme(darkTheme = dark) {
+            JbdBmsTheme(darkTheme = state.darkThemeOverride ?: true) {
                 MainScreen(viewModel)
             }
         }
