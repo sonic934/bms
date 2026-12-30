@@ -99,6 +99,13 @@ object EepromCatalog {
 
     val readOrder: List<Int> = registers.map { it.address }
 
+    fun fieldLabel(titleRu: String, unitRu: String): String {
+        val unit = unitRu.trim()
+        return if (unit.isEmpty()) titleRu else "$titleRu ($unit)"
+    }
+
+    fun fieldLabel(def: EepromRegisterDef): String = fieldLabel(def.titleRu, def.unitRu)
+
     fun displayValue(def: EepromRegisterDef, raw: Int): String {
         val signedRaw = if (def.signed && raw and 0x8000 != 0) raw - 0x10000 else raw
         return when (def.kind) {

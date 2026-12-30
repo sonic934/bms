@@ -53,6 +53,9 @@ data class BmsPalette(
     val segmentOff: Color,
     val ghost: Color,
     val cyan: Color,
+    val fieldBorder: Color,
+    val fieldBorderFocused: Color,
+    val fieldContainer: Color,
 ) {
     val oceanBrush: Brush get() = Brush.verticalGradient(listOf(oceanTop, oceanMid, oceanBottom))
     val lightSystemBars: Boolean get() = !dark
@@ -94,6 +97,9 @@ object BmsPalettes {
         segmentOff = Color.White.copy(alpha = 0.05f),
         ghost = Color.White.copy(alpha = 0.08f),
         cyan = Color(0xFF67E8F9),
+        fieldBorder = Color(0xFF6B7C90),
+        fieldBorderFocused = Color(0xFFF5A623),
+        fieldContainer = Color(0xFF0A0F17),
     )
 
     val Light = BmsPalette(
@@ -131,6 +137,9 @@ object BmsPalettes {
         segmentOff = Color.White.copy(alpha = 0.42f),
         ghost = Color(0xFF0F172A).copy(alpha = 0.08f),
         cyan = Color(0xFF0E7490),
+        fieldBorder = Color(0xFF64748B),
+        fieldBorderFocused = Color(0xFFE59400),
+        fieldContainer = Color(0xFFFFFFFF),
     )
 
     fun of(dark: Boolean): BmsPalette = if (dark) Dark else Light
@@ -153,7 +162,7 @@ private val DarkColors = darkColorScheme(
     onSurface = BmsPalettes.Dark.text,
     surfaceVariant = BmsPalettes.Dark.card,
     onSurfaceVariant = BmsPalettes.Dark.muted,
-    outline = BmsPalettes.Dark.cardBorder,
+    outline = BmsPalettes.Dark.fieldBorder,
 )
 
 private val LightColors = lightColorScheme(
@@ -168,7 +177,7 @@ private val LightColors = lightColorScheme(
     onSurface = BmsPalettes.Light.text,
     surfaceVariant = Color(0xFFEFF3F8),
     onSurfaceVariant = BmsPalettes.Light.muted,
-    outline = BmsPalettes.Light.cardBorder,
+    outline = BmsPalettes.Light.fieldBorder,
 )
 
 private val AppTypography = Typography(

@@ -53,5 +53,12 @@ class ThemePreferenceTest {
         assertNotEquals(dark.oceanTop, light.oceanTop)
         assertTrue(dark.lightSystemBars.not())
         assertTrue(light.lightSystemBars)
+        assertEquals(Color(0xFF131C28), dark.card)
+        assertEquals(Color(0xFF1F2D3D), dark.cardBorder)
+        assertEquals(Color(0xFFFFFFFF), light.card)
+        assertNotEquals(dark.fieldBorder, dark.card)
+        assertNotEquals(light.fieldBorder, light.card)
+        assertEquals(dark.amber, dark.fieldBorderFocused)
+        assertEquals(light.amber, light.fieldBorderFocused)
     }
 }

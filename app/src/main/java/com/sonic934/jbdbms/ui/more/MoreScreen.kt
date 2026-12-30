@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
 import com.sonic934.jbdbms.ui.components.AmberButton
+import com.sonic934.jbdbms.ui.components.BmsOutlinedTextField
 import com.sonic934.jbdbms.ui.components.ObsidianCard
 import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
@@ -59,7 +59,7 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             if (release != null && release.isNewerThan(state.appVersion)) {
                 AmberButton("Установить ${release.tag}", Modifier.fillMaxWidth(), viewModel::downloadAndInstallUpdate)
             }
-            OutlinedTextField(token, { token = it }, label = { Text("GitHub token для закрытого репозитория") }, modifier = Modifier.fillMaxWidth())
+            BmsOutlinedTextField(token, { token = it }, label = "GitHub token для закрытого репозитория", modifier = Modifier.fillMaxWidth())
             AmberButton("Сохранить token", Modifier.fillMaxWidth()) { viewModel.setGithubToken(token) }
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
@@ -101,10 +101,10 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
                 }
             }
             var customDelta by remember(state.alertConfig.deltaMvThreshold) { mutableStateOf(state.alertConfig.deltaMvThreshold.toString()) }
-            OutlinedTextField(
+            BmsOutlinedTextField(
                 customDelta,
                 { customDelta = it.filter { ch -> ch.isDigit() }.take(4) },
-                label = { Text("Свой порог разброса, мВ") },
+                label = "Свой порог разброса, мВ",
                 modifier = Modifier.fillMaxWidth(),
             )
             AmberButton("Применить порог", Modifier.fillMaxWidth()) {

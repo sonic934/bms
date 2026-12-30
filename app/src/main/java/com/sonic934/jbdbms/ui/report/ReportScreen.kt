@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,6 +20,7 @@ import androidx.core.content.FileProvider
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
 import com.sonic934.jbdbms.ui.components.AmberButton
+import com.sonic934.jbdbms.ui.components.BmsOutlinedTextField
 import com.sonic934.jbdbms.ui.components.GhostButton
 import com.sonic934.jbdbms.ui.components.ObsidianCard
 import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
@@ -40,9 +40,9 @@ fun ReportScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit)
     ) {
         Text("Отчёт по сборке", color = palette.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text("Снимок батареи на момент формирования. PDF можно отправить заказчику.", color = palette.muted)
-        OutlinedTextField(state.reportCustomer, viewModel::setReportCustomer, label = { Text("Заказчик") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(state.reportNote, viewModel::setReportNote, label = { Text("Пометка сборки") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(state.reportComment, viewModel::setReportComment, label = { Text("Комментарий или рекомендация") }, modifier = Modifier.fillMaxWidth())
+        BmsOutlinedTextField(state.reportCustomer, viewModel::setReportCustomer, label = "Заказчик", modifier = Modifier.fillMaxWidth())
+        BmsOutlinedTextField(state.reportNote, viewModel::setReportNote, label = "Пометка сборки", modifier = Modifier.fillMaxWidth())
+        BmsOutlinedTextField(state.reportComment, viewModel::setReportComment, label = "Комментарий или рекомендация", modifier = Modifier.fillMaxWidth())
         if (state.basicInfo == null) {
             Text("Нет снимка батареи. Подключите BMS или включите демо — PDF всё равно можно сформировать, но поля будут пустыми.", color = palette.amber)
         }

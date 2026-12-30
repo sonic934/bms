@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -95,6 +97,53 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
     ) {
         Text(text, color = palette.text, fontWeight = FontWeight.Bold)
     }
+}
+
+@Composable
+fun BmsOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    singleLine: Boolean = false,
+) {
+    val palette = LocalBmsPalette.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        label = label?.let { text -> { Text(text) } },
+        supportingText = supportingText,
+        isError = isError,
+        singleLine = singleLine,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = palette.text,
+            unfocusedTextColor = palette.text,
+            disabledTextColor = palette.muted,
+            errorTextColor = palette.text,
+            focusedContainerColor = palette.fieldContainer,
+            unfocusedContainerColor = palette.fieldContainer,
+            disabledContainerColor = palette.fieldContainer,
+            errorContainerColor = palette.fieldContainer,
+            cursorColor = palette.amber,
+            errorCursorColor = palette.coral,
+            focusedBorderColor = palette.fieldBorderFocused,
+            unfocusedBorderColor = palette.fieldBorder,
+            disabledBorderColor = palette.fieldBorder.copy(alpha = 0.55f),
+            errorBorderColor = palette.coral,
+            focusedLabelColor = palette.amber,
+            unfocusedLabelColor = palette.muted,
+            disabledLabelColor = palette.faint,
+            errorLabelColor = palette.coral,
+            focusedSupportingTextColor = palette.muted,
+            unfocusedSupportingTextColor = palette.muted,
+            errorSupportingTextColor = palette.coral,
+            focusedPlaceholderColor = palette.faint,
+            unfocusedPlaceholderColor = palette.faint,
+        ),
+    )
 }
 
 @Composable
