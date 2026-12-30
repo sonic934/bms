@@ -1,5 +1,8 @@
 package com.sonic934.jbdbms.ui.diagnostics
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,16 +36,19 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
+fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit) {
     val context = LocalContext.current
     val saveCsv = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
-        val path = state.lastCsvPath ?: return@rememberLauncherForActivityResult
-        if (uri != null) {
-            val text = File(path).readText()
-            viewModel.writeUriText(uri, text)
+        val path = state.lastCsvPath
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (path == null) {
+            viewModel.showUserError("Сначала остановите запись CSV")
+            return@rememberLauncherForActivityResult
         }
+        val text = File(path).readText()
+        viewModel.writeUriText(uri, text)
     }
 
     Column(
@@ -52,10 +58,15 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Диагностика и лог", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        OutlinedButton(onClick = onBack) { Text("Назад") }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Запись телеметрии CSV", fontWeight = FontWeight.SemiBold)
                 Text(if (state.recording) "Идёт запись, строк: ${state.recordedRows}" else "Запись остановлена, строк: ${state.recordedRows}")
+                if (!state.connected) {
+                    Text("Для записи CSV нужна связь с BMS или демо-режим.")
+                    Button(onClick = viewModel::connectDemo) { Text("Включить демо-режим") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         if (state.recording) {
@@ -76,8 +87,10 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                         Text(if (state.recording) "Стоп и поделиться" else "Начать запись")
                     }
                     OutlinedButton(
-                        onClick = { saveCsv.launch("jbd-telemetry.csv") },
-                        enabled = state.lastCsvPath != null,
+                        onClick = {
+                            if (state.lastCsvPath == null) viewModel.showUserError("Сначала запишите и остановите CSV")
+                            else saveCsv.launch("jbd-telemetry.csv")
+                        },
                     ) { Text("Сохранить CSV") }
                 }
             }
@@ -86,6 +99,10 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("PDF-отчёт", fontWeight = FontWeight.SemiBold)
                 Button(onClick = {
+                    if (state.basicInfo == null) {
+                        viewModel.showNeedConnection("PDF-отчёт")
+                        return@Button
+                    }
                     val file = viewModel.exportPdf()
                     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
                     val share = Intent(Intent.ACTION_SEND).apply {
@@ -94,13 +111,42 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     context.startActivity(Intent.createChooser(share, "Поделиться PDF"))
-                }, enabled = state.basicInfo != null) { Text("Сформировать и отправить PDF") }
+                }) { Text("Сформировать и отправить PDF") }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                val text = viewModel.packetLogText()
+                if (text.isBlank()) {
+                    viewModel.showUserError("Журнал пакетов пуст")
+                } else {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("JBD BLE log", text))
+                    viewModel.showNotice("Журнал скопирован")
+                }
+            }) { Text("Копировать лог") }
+            OutlinedButton(onClick = {
+                val text = viewModel.packetLogText()
+                if (text.isBlank()) {
+                    viewModel.showUserError("Журнал пакетов пуст")
+                    return@OutlinedButton
+                }
+                val file = File(context.cacheDir, "jbd-ble-log.txt")
+                file.writeText(text)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Отправить лог"))
+            }) { Text("Отправить лог") }
             OutlinedButton(onClick = viewModel::clearLog) { Text("Очистить лог") }
         }
         Text("Пакеты BLE / JBD", fontWeight = FontWeight.SemiBold)
+        if (state.packetLog.isEmpty()) {
+            Text("Пакетов пока нет. Подключите BMS или демо-режим.")
+        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp),

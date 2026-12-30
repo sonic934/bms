@@ -31,7 +31,7 @@ import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
 
 @Composable
-fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState) {
+fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -49,6 +49,7 @@ fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState) {
         item {
             Text("JBD BMS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Jiabaida SP14S004 · Bluetooth LE", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Text("Назад") }
         }
         item {
             Card(Modifier.fillMaxWidth()) {
@@ -60,15 +61,35 @@ fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState) {
                     }
                     if (!state.permissionsGranted) {
                         Text("Для поиска BMS нужны разрешения Bluetooth.")
-                        Button(onClick = { permissionLauncher.launch(BlePermissions.required()) }) {
+                        Button(onClick = { permissionLauncher.launch(BlePermissions.startup()) }) {
                             Text("Выдать разрешения")
                         }
+                    }
+                    if (!state.bluetoothEnabled) {
+                        Text("Bluetooth выключен. Включите его в системных настройках.")
                     }
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                         Text(
                             "На Android 8–11 для сканирования BLE требуется доступ к геолокации.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                    }
+                }
+            }
+        }
+        if (state.savedDevices.isNotEmpty()) {
+            item { Text("Сохранённые батареи", style = MaterialTheme.typography.titleMedium) }
+            items(state.savedDevices, key = { "saved-${it.address}" }) { device ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.connectSaved(device) },
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(device.customName.ifBlank { device.bleName }, fontWeight = FontWeight.SemiBold)
+                        Text(device.address)
+                        val soc = device.lastSoc?.let { "SOC $it%" } ?: ""
+                        Text("Нажмите, чтобы подключиться $soc")
                     }
                 }
             }
@@ -99,7 +120,15 @@ fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { if (state.scanning) viewModel.stopScan() else viewModel.startScan() },
+                            onClick = {
+                                if (!state.permissionsGranted) {
+                                    permissionLauncher.launch(BlePermissions.startup())
+                                } else if (state.scanning) {
+                                    viewModel.stopScan()
+                                } else {
+                                    viewModel.startScan()
+                                }
+                            },
                             enabled = !state.connecting,
                         ) {
                             Text(if (state.scanning) "Остановить поиск" else "Искать устройства")

@@ -58,6 +58,10 @@ class AppPreferences(context: Context) {
             enabled = prefs.getBoolean("alert_enabled", true),
             sound = prefs.getBoolean("alert_sound", true),
             vibrate = prefs.getBoolean("alert_vibrate", true),
+            protectionEnabled = prefs.getBoolean("alert_protection", true),
+            deltaEnabled = prefs.getBoolean("alert_delta_en", true),
+            socEnabled = prefs.getBoolean("alert_soc_en", true),
+            tempEnabled = prefs.getBoolean("alert_temp_en", true),
             deltaMvThreshold = prefs.getInt("alert_delta", 50),
             lowSocPercent = prefs.getInt("alert_soc", 15),
             highTempC = prefs.getFloat("alert_temp", 55f).toDouble(),
@@ -67,6 +71,10 @@ class AppPreferences(context: Context) {
                 .putBoolean("alert_enabled", value.enabled)
                 .putBoolean("alert_sound", value.sound)
                 .putBoolean("alert_vibrate", value.vibrate)
+                .putBoolean("alert_protection", value.protectionEnabled)
+                .putBoolean("alert_delta_en", value.deltaEnabled)
+                .putBoolean("alert_soc_en", value.socEnabled)
+                .putBoolean("alert_temp_en", value.tempEnabled)
                 .putInt("alert_delta", value.deltaMvThreshold)
                 .putInt("alert_soc", value.lowSocPercent)
                 .putFloat("alert_temp", value.highTempC.toFloat())

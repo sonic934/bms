@@ -78,6 +78,20 @@ fun AmberButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
 }
 
 @Composable
+fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Color.White, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 fun CurrentDial(currentA: Double, soc: Int, modifier: Modifier = Modifier) {
     val animatedSoc by animateFloatAsState(soc / 100f, label = "soc")
     val animatedCurrent by animateFloatAsState(currentA.toFloat(), label = "i")
@@ -121,7 +135,7 @@ fun CurrentDial(currentA: Double, soc: Int, modifier: Modifier = Modifier) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("%.2f".format(animatedCurrent).replace('.', ','), color = currentColor, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+            Text("%.2f".format(animatedCurrent).replace('.', ','), color = currentColor, fontSize = 48.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             Text("А", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
         }
         Row(
@@ -162,7 +176,7 @@ fun Speedometer(speedKmh: Double, scale: Int, soc: Int, onCycleScale: () -> Unit
                     size = Size(size.width - 40.dp.toPx(), size.height - 40.dp.toPx()),
                 )
                 val labels = listOf(0, scale / 4, scale / 2, scale * 3 / 4, scale)
-                labels.forEachIndexed { index, value ->
+                labels.forEachIndexed { index, _ ->
                     val angle = Math.toRadians((150 + 240.0 * index / 4.0))
                     val r = size.minDimension / 2 - 8.dp.toPx()
                     val x = size.width / 2 + r * cos(angle).toFloat()
@@ -180,9 +194,11 @@ fun Speedometer(speedKmh: Double, scale: Int, soc: Int, onCycleScale: () -> Unit
                     fontSize = 12.sp,
                 )
             }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("0", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                Text("${scale / 4}", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
                 Text("${scale / 2}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("${scale * 3 / 4}", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
                 Text("$scale", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
             }
         }
@@ -231,7 +247,7 @@ fun StatCircle(value: String, label: String, color: Color, onClick: (() -> Unit)
         ) {
             Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
-        Text(label, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(label, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp), maxLines = 2)
     }
 }
 
