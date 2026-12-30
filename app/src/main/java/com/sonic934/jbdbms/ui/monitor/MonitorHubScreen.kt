@@ -1,0 +1,309 @@
+package com.sonic934.jbdbms.ui.monitor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sonic934.jbdbms.ui.BmsUiState
+import com.sonic934.jbdbms.ui.BmsViewModel
+import com.sonic934.jbdbms.ui.components.AmberButton
+import com.sonic934.jbdbms.ui.components.CellBattery
+import com.sonic934.jbdbms.ui.components.CurrentDial
+import com.sonic934.jbdbms.ui.components.GlassCard
+import com.sonic934.jbdbms.ui.components.Speedometer
+import com.sonic934.jbdbms.ui.components.StatCircle
+import com.sonic934.jbdbms.ui.components.cellFill
+import com.sonic934.jbdbms.ui.theme.BmsColors
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: () -> Unit, onOpenConnect: () -> Unit) {
+    var pendingMos by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    Box(Modifier.fillMaxSize().background(BmsColors.OceanBrush)) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Header(state, viewModel, onOpenConnect)
+            Segmented(state.driveMode, viewModel::setDriveMode)
+            if (state.reconnectBanner) {
+                GlassCard(Modifier.fillMaxWidth()) { Text("Связь оборвалась, идёт переподключение…", color = BmsColors.Amber) }
+            }
+            if (!state.connected) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Нет соединения с BMS", color = Color.White, fontWeight = FontWeight.Bold)
+                        AmberButton("Открыть поиск", Modifier.fillMaxWidth(), onOpenConnect)
+                        AmberButton("Демо-режим", Modifier.fillMaxWidth(), viewModel::connectDemo)
+                    }
+                }
+            } else if (state.driveMode) {
+                DrivePane(viewModel, state)
+            } else {
+                MonitorPane(viewModel, state, onOpenHistory) { pendingMos = it }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    val info = state.basicInfo
+    pendingMos?.let { (chg, dsg) ->
+        AlertDialog(
+            onDismissRequest = { pendingMos = null },
+            title = { Text("Подтверждение") },
+            text = { Text(if (!dsg) "Отключить нагрузку?" else "Отключить зарядку?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (!chg) viewModel.toggleCharge(false)
+                    if (!dsg) viewModel.toggleDischarge(false)
+                    pendingMos = null
+                }) { Text("Отключить") }
+            },
+            dismissButton = { TextButton(onClick = { pendingMos = null }) { Text("Отмена") } },
+        )
+    }
+
+    val cellIndex = state.selectedCell
+    val cells = state.cells
+    if (cellIndex != null && cells != null && cellIndex in cells.millivolts.indices) {
+        ModalBottomSheet(onDismissRequest = { viewModel.selectCell(null) }) {
+            val mv = cells.millivolts[cellIndex]
+            val session = state.cellSession
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ячейка ${cellIndex + 1}", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Text("Сейчас: $mv мВ")
+                Text("Отклонение от среднего: %+d мВ".format(mv - cells.avgMv))
+                if (session != null) Text("Сессия: ${session.minMv[cellIndex]}…${session.maxMv[cellIndex]} мВ")
+                val ir = session?.irMilliOhm?.getOrNull(cellIndex)
+                Text(if (ir != null && !ir.isNaN()) "Rвн ≈ %.1f мОм".format(ir) else "Rвн: появится при изменении тока")
+                if (info?.isBalancing(cellIndex) == true) Text("Идёт балансировка", color = BmsColors.Amber)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(state: BmsUiState, viewModel: BmsViewModel, onOpenConnect: () -> Unit) {
+    val saved = state.savedDevices
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("<", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
+            if (saved.isNotEmpty()) {
+                val idx = saved.indexOfFirst { it.address == state.deviceAddress }.let { if (it <= 0) saved.lastIndex else it - 1 }
+                viewModel.connectSaved(saved[idx])
+            } else onOpenConnect()
+        }.padding(8.dp))
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(state.hardware?.model ?: state.deviceName.ifBlank { "JBD BMS" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(state.deviceAddress.ifBlank { "нет связи" }, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
+        Text(">", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
+            if (saved.isNotEmpty()) {
+                val idx = saved.indexOfFirst { it.address == state.deviceAddress }.let { if (it < 0 || it == saved.lastIndex) 0 else it + 1 }
+                viewModel.connectSaved(saved[idx])
+            } else onOpenConnect()
+        }.padding(8.dp))
+    }
+}
+
+@Composable
+private fun Segmented(drive: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Seg("Монитор", !drive, Modifier.weight(1f)) { onChange(false) }
+        Seg("Режим поездки", drive, Modifier.weight(1f)) { onChange(true) }
+    }
+}
+
+@Composable
+private fun Seg(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(22.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) }
+}
+
+@Composable
+private fun MonitorPane(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: () -> Unit, onMos: (Pair<Boolean, Boolean>) -> Unit) {
+    val info = state.basicInfo ?: return
+    val cells = state.cells
+    CurrentDial(info.currentA, info.rsocPercent)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        val temp = info.temperaturesC.firstOrNull()
+        StatCircle(temp?.let { "%.1f".format(it).replace('.', ',') } ?: "—", "Температура (°C)", BmsColors.Blue, viewModel::toggleNtcDetails)
+        StatCircle(if (info.currentA < -0.05) state.timeToEmpty else if (info.currentA > 0.05) state.timeToFull else "—", "Времени осталось", BmsColors.Orange)
+        StatCircle("%.1f".format(info.packVoltageV).replace('.', ','), "Общее напряжение (В)", BmsColors.Emerald)
+    }
+    if (state.showAllNtc) {
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column { info.temperaturesC.forEachIndexed { i, t -> Text("NTC ${i + 1}: %.1f °C".format(t), color = Color.White) } }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Mini("Оставшийся", "%.2f А·ч".format(info.residualCapacityAh).replace('.', ','), Modifier.weight(1f))
+        Mini("Мощность", "%.0f Вт".format(info.powerW), Modifier.weight(1f))
+        Mini("Диапазон", if (cells != null) "%.2f~%.2f В".format(cells.minMv / 1000.0, cells.maxMv / 1000.0).replace('.', ',') else "—", Modifier.weight(1f))
+        Mini("Разброс", if (cells != null) "%.3f В".format(cells.deltaMv / 1000.0).replace('.', ',') else "—", Modifier.weight(1f))
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Зарядка", color = Color.White)
+            Switch(checked = info.fet.chargeEnabled, onCheckedChange = { enable ->
+                if (!enable) onMos(true to info.fet.dischargeEnabled) else viewModel.toggleCharge(true)
+            })
+            Text("Нагрузка", color = Color.White)
+            Switch(checked = info.fet.dischargeEnabled, onCheckedChange = { enable ->
+                if (!enable) onMos(info.fet.chargeEnabled to false) else viewModel.toggleDischarge(true)
+            })
+        }
+    }
+    GlassCard(Modifier.fillMaxWidth(), onClick = onOpenHistory) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text("Защита", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                val labels = info.protections.activeRussianLabels()
+                Text(if (labels.isEmpty()) "нет активных" else labels.joinToString(), color = if (labels.isEmpty()) BmsColors.Emerald else BmsColors.Coral)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("Балансировка", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                val balancing = cells?.millivolts?.indices?.any { info.isBalancing(it) } == true
+                Text(if (balancing) "включена" else "отключена", color = if (balancing) BmsColors.Amber else Color.White)
+            }
+        }
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Stat("Напряжение", "%.2f В".format(info.packVoltageV).replace('.', ','))
+                Stat("Ток", "%.2f А".format(info.currentA).replace('.', ','))
+                Stat("Мощность", "%.2f Вт".format(info.powerW).replace('.', ','))
+                Stat("Макс. ячейка", cells?.let { "%.3f В".format(it.maxMv / 1000.0).replace('.', ',') } ?: "—")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Stat("Мин. ячейка", cells?.let { "%.3f В".format(it.minMv / 1000.0).replace('.', ',') } ?: "—")
+                Stat("Разброс", cells?.let { "%.3f В".format(it.deltaMv / 1000.0).replace('.', ',') } ?: "—")
+                Stat("Среднее", cells?.let { "%.3f В".format(it.avgMv / 1000.0).replace('.', ',') } ?: "—")
+                Stat("Циклы", info.cycles.toString())
+            }
+        }
+    }
+    if (cells != null) {
+        val uvp = state.eepromEdited[0x26] ?: 2800
+        val ovp = state.eepromEdited[0x24] ?: 4250
+        cells.millivolts.chunked(2).forEachIndexed { row, pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { col, mv ->
+                    val index = row * 2 + col
+                    Box(Modifier.weight(1f)) {
+                        CellBattery(
+                            index = index + 1,
+                            voltageMv = mv,
+                            fill = cellFill(mv, uvp, ovp),
+                            min = index == cells.minIndex,
+                            max = index == cells.maxIndex,
+                            balancing = info.isBalancing(index),
+                            onClick = { viewModel.selectCell(index) },
+                        )
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState) {
+    val info = state.basicInfo
+    Speedometer(state.speedKmh, state.speedScale, info?.rsocPercent ?: 0, viewModel::cycleSpeedScale)
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Поездка", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    if (state.trip.running) "● Запись трека · ${state.trackPoints} т." else "трек не пишется",
+                    color = if (state.trip.running) BmsColors.Amber else Color.White.copy(alpha = 0.6f),
+                )
+            }
+            Text(if (state.demoMode) "Демо · шкала ${state.speedScale}" else "GPS", color = Color.White.copy(alpha = 0.7f))
+            if (info != null) {
+                Text("Батарея %.1f В · %+.1f А · %+.0f Вт".format(info.packVoltageV, info.currentA, info.powerW).replace('.', ','), color = Color.White)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Stat("Пробег поездки", "%.2f км".format(state.trip.distanceKm).replace('.', ','))
+                Stat("Общий пробег", "%.1f км".format(state.totalDistanceKm + state.trip.distanceKm).replace('.', ','))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Stat("Средняя скорость", "%.1f км/ч".format(state.trip.avgSpeedKmh).replace('.', ','))
+                Stat("Макс. скорость", "%.1f км/ч".format(state.trip.maxSpeedKmh).replace('.', ','))
+            }
+            val seconds = state.trip.movingSeconds.toInt()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Stat("Время в пути", "%d мин %d с".format(seconds / 60, seconds % 60))
+                Stat("Запас хода", state.trip.remainingRangeKm(state.remainingWh)?.let { "%.1f км".format(it).replace('.', ',') } ?: "—")
+            }
+            val range = state.trip.remainingRangeKm(state.remainingWh)
+            val eta = if (range != null && state.trip.avgSpeedKmh > 1) range / state.trip.avgSpeedKmh else null
+            Text("Оценка времени: ${eta?.let { "%.1f ч".format(it).replace('.', ',') } ?: "—"}", color = Color.White)
+            val ahKm = if (state.trip.distanceKm > 0.02) state.session.dischargedAh / state.trip.distanceKm else 0.0
+            Text("Оценка: %.3f А·ч/км · %.1f Вт·ч/км при %.0f км/ч".format(ahKm, state.trip.whPerKm, state.speedKmh).replace('.', ','), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AmberButton(if (state.trip.running) "Стоп · сохранить" else "Старт трека", Modifier.weight(1f)) {
+                    if (state.trip.running) viewModel.stopAndSaveTrip() else viewModel.startTrip()
+                }
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = viewModel::resetTrip).padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Сбросить", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Mini(label: String, value: String, modifier: Modifier) {
+    GlassCard(modifier) {
+        Column {
+            Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
+            Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(label, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+    }
+}
