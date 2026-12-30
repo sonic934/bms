@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.core.content.FileProvider
 import com.sonic934.jbdbms.protocol.PacketLogEntry
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
+import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -51,9 +53,11 @@ fun DiagnosticsScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> 
         viewModel.writeUriText(uri, text)
     }
 
+    val palette = LocalBmsPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.background)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

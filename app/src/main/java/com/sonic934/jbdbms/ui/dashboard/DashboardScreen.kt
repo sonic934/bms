@@ -51,7 +51,7 @@ fun DashboardScreen(viewModel: BmsViewModel, state: BmsUiState) {
     var pendingMos by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Монитор", style = MaterialTheme.typography.headlineMedium)

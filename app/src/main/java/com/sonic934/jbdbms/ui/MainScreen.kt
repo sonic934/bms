@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,12 +44,13 @@ import com.sonic934.jbdbms.ui.monitor.MonitorHubScreen
 import com.sonic934.jbdbms.ui.more.MoreScreen
 import com.sonic934.jbdbms.ui.report.ReportScreen
 import com.sonic934.jbdbms.ui.settings.SettingsScreen
-import com.sonic934.jbdbms.ui.theme.BmsColors
+import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
 private data class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 @Composable
 fun MainScreen(viewModel: BmsViewModel) {
+    val palette = LocalBmsPalette.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
@@ -77,18 +77,18 @@ fun MainScreen(viewModel: BmsViewModel) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = BmsColors.Obsidian,
+        containerColor = palette.background,
         bottomBar = {
             Row(
-                Modifier.fillMaxWidth().background(BmsColors.NavBar).padding(vertical = 8.dp),
+                Modifier.fillMaxWidth().background(palette.navBar).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 tabs.forEach { tab ->
                     val selected = current == tab.route || current.startsWith(tab.route)
                     val color = when {
-                        selected && tab.route == "monitor" -> BmsColors.Amber
-                        selected -> Color.White
-                        else -> Color.White.copy(alpha = 0.45f)
+                        selected && tab.route == "monitor" -> palette.amber
+                        selected -> palette.navSelected
+                        else -> palette.navIdle
                     }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

@@ -2,6 +2,7 @@ package com.sonic934.jbdbms.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import com.sonic934.jbdbms.protocol.EepromValueKind
 import com.sonic934.jbdbms.protocol.HardwareProtection
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
+import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
 @Composable
 fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
@@ -59,9 +61,11 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
         if (uri != null) viewModel.importEepromJson(viewModel.readUriText(uri))
     }
 
+    val palette = LocalBmsPalette.current
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.background)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
