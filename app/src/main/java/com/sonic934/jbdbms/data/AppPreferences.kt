@@ -23,10 +23,12 @@ class AppPreferences(context: Context) {
         set(value) { prefs.edit().putString("last_address", value).apply() }
 
     var darkTheme: Boolean?
-        get() = if (prefs.contains("dark_theme")) prefs.getBoolean("dark_theme", true) else true
+        get() = ThemePreference.resolve(
+            if (prefs.contains(ThemePreference.KEY)) prefs.getBoolean(ThemePreference.KEY, ThemePreference.DEFAULT_DARK) else null,
+        )
         set(value) {
-            if (value == null) prefs.edit().remove("dark_theme").apply()
-            else prefs.edit().putBoolean("dark_theme", value).apply()
+            if (value == null) prefs.edit().remove(ThemePreference.KEY).apply()
+            else prefs.edit().putBoolean(ThemePreference.KEY, value).apply()
         }
 
     var githubToken: String

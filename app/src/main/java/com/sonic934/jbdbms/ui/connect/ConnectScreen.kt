@@ -3,6 +3,7 @@ package com.sonic934.jbdbms.ui.connect
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.sonic934.jbdbms.ble.BlePermissions
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
+import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
 @Composable
 fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit) {
@@ -40,9 +42,11 @@ fun ConnectScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit
 
     val devices = if (state.filterJbdOnly) state.devices.filter { it.looksLikeJbd } else state.devices
 
+    val palette = LocalBmsPalette.current
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.background)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

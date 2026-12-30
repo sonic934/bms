@@ -2,6 +2,7 @@ package com.sonic934.jbdbms.data
 
 import android.content.Context
 import com.sonic934.jbdbms.capacity.CapacityTestResult
+import com.sonic934.jbdbms.history.ProtectionJson
 import com.sonic934.jbdbms.history.ProtectionSnapshot
 import com.sonic934.jbdbms.trip.SavedTrack
 import com.sonic934.jbdbms.trip.TrackPoint
@@ -104,38 +105,7 @@ class ProtectionStore(context: Context) {
 
     fun all(): List<ProtectionSnapshot> {
         if (!file.exists()) return emptyList()
-        return try {
-            val array = JSONArray(file.readText())
-            buildList {
-                for (i in 0 until array.length()) {
-                    val o = array.getJSONObject(i)
-                    val labels = mutableListOf<String>()
-                    val la = o.optJSONArray("labels") ?: JSONArray()
-                    for (j in 0 until la.length()) labels += la.getString(j)
-                    val temps = mutableListOf<Double>()
-                    val ta = o.optJSONArray("temps") ?: JSONArray()
-                    for (j in 0 until ta.length()) temps += ta.getDouble(j)
-                    val cells = mutableListOf<Int>()
-                    val ca = o.optJSONArray("cells") ?: JSONArray()
-                    for (j in 0 until ca.length()) cells += ca.getInt(j)
-                    add(
-                        ProtectionSnapshot(
-                            timestampMs = o.getLong("ts"),
-                            flagsRaw = o.getInt("flags"),
-                            labels = labels,
-                            voltageV = o.getDouble("v"),
-                            currentA = o.getDouble("a"),
-                            soc = o.getInt("soc"),
-                            temperaturesC = temps,
-                            cellsMv = cells,
-                            clearedAtMs = if (o.has("cleared") && !o.isNull("cleared")) o.getLong("cleared") else null,
-                        ),
-                    )
-                }
-            }.sortedByDescending { it.timestampMs }
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return ProtectionJson.parseAll(file.readText())
     }
 
     fun upsert(snapshot: ProtectionSnapshot) {
@@ -150,22 +120,7 @@ class ProtectionStore(context: Context) {
     fun exportText(): String = all().joinToString("\n\n") { it.exportText() }
 
     private fun write(items: List<ProtectionSnapshot>) {
-        val array = JSONArray()
-        items.forEach { s ->
-            array.put(
-                JSONObject()
-                    .put("ts", s.timestampMs)
-                    .put("flags", s.flagsRaw)
-                    .put("labels", JSONArray(s.labels))
-                    .put("v", s.voltageV)
-                    .put("a", s.currentA)
-                    .put("soc", s.soc)
-                    .put("temps", JSONArray(s.temperaturesC))
-                    .put("cells", JSONArray(s.cellsMv))
-                    .put("cleared", s.clearedAtMs),
-            )
-        }
-        file.writeText(array.toString())
+        file.writeText(ProtectionJson.toJson(items))
     }
 }
 

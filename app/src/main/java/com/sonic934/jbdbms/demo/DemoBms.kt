@@ -167,7 +167,8 @@ class DemoBms(
         val date = eeprom[0x15] ?: 0
         val maxIndex = cellsMv.indices.maxBy { cellsMv[it] }
         val balanceLow = if (cellsMv[maxIndex] - cellsMv.min() > 20) 1 shl maxIndex else 0
-        val protections = if (phase == 39) 0x0002 else 0
+        var protections = if (phase == 39) 0x0002 else 0
+        if (!chargeFetOn || !dischargeFetOn) protections = protections or 0x1000
         val version = 0x32
         // rsoc already updated above
         var fet = 0

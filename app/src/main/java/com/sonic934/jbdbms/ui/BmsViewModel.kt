@@ -107,7 +107,7 @@ data class BmsUiState(
     val otaMessage: String = "",
     val availableRelease: GithubRelease? = null,
     val showUpdateDialog: Boolean = false,
-    val appVersion: String = "2.1.0",
+    val appVersion: String = "2.1.1",
     val notice: String? = null,
     val pendingInstallApk: String? = null,
     val showInstallPermissionDialog: Boolean = false,
@@ -850,9 +850,9 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun currentVersionName(): String = try {
         val pkg = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-        pkg.versionName ?: "2.1.0"
+        pkg.versionName ?: "2.1.1"
     } catch (_: Exception) {
-        "2.1.0"
+        "2.1.1"
     }
 
     private fun launchInstaller(apk: File) {

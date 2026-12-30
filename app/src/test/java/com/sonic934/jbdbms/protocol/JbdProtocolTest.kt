@@ -169,6 +169,19 @@ class JbdParserTest {
 
 class EepromCodecTest {
     @Test
+    fun unitlessFieldLabelsOmitEmptyParentheses() {
+        assertEquals("Дата производства", EepromCatalog.fieldLabel(EepromCatalog.byAddress.getValue(0x15)))
+        assertEquals("Серийный номер", EepromCatalog.fieldLabel(EepromCatalog.byAddress.getValue(0x16)))
+        assertEquals("Счётчик циклов", EepromCatalog.fieldLabel(EepromCatalog.byAddress.getValue(0x17)))
+        assertEquals("Номинальная ёмкость (А·ч)", EepromCatalog.fieldLabel(EepromCatalog.byAddress.getValue(0x10)))
+        EepromCatalog.registers.filter { it.unitRu.isBlank() }.forEach { def ->
+            val label = EepromCatalog.fieldLabel(def)
+            assertEquals(def.titleRu, label)
+            assertFalse(label.contains("()"))
+        }
+    }
+
+    @Test
     fun capacityAndTemperatureRoundTrip() {
         val cap = EepromCatalog.byAddress.getValue(0x10)
         val raw = EepromCatalog.parseEditorValue(cap, "30,00").getOrThrow()

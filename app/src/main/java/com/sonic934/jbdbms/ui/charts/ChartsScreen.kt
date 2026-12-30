@@ -1,6 +1,7 @@
 package com.sonic934.jbdbms.ui.charts
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +31,7 @@ import com.sonic934.jbdbms.ui.BmsViewModel
 fun ChartsScreen(viewModel: BmsViewModel, state: BmsUiState) {
     val samples = state.chartSamples
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Графики", style = MaterialTheme.typography.headlineMedium)

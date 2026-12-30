@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,61 +21,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
 import com.sonic934.jbdbms.ui.components.AmberButton
+import com.sonic934.jbdbms.ui.components.BmsOutlinedTextField
 import com.sonic934.jbdbms.ui.components.ObsidianCard
-import com.sonic934.jbdbms.ui.theme.BmsColors
+import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
 @Composable
 fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit) {
+    val palette = LocalBmsPalette.current
     var token by remember(state.githubToken) { mutableStateOf(state.githubToken) }
     Column(
-        Modifier.fillMaxSize().background(BmsColors.Obsidian).verticalScroll(rememberScrollState()).padding(14.dp),
+        Modifier.fillMaxSize().background(palette.background).verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Ещё", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("Ещё", color = palette.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         ObsidianCard(Modifier.fillMaxWidth()) {
-            Text("Подключённая плата", color = Color.White.copy(alpha = 0.7f))
-            Text(state.hardware?.model ?: state.deviceName.ifBlank { "нет связи" }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(state.deviceAddress.ifBlank { "—" }, color = Color.White.copy(alpha = 0.7f))
-            Text("Плата: ${state.hardware?.model ?: "—"}", color = Color.White)
-            Text("Прошивка: ${state.basicInfo?.softwareVersion ?: "—"}", color = Color.White)
+            Text("Подключённая плата", color = palette.muted)
+            Text(state.hardware?.model ?: state.deviceName.ifBlank { "нет связи" }, color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(state.deviceAddress.ifBlank { "—" }, color = palette.muted)
+            Text("Плата: ${state.hardware?.model ?: "—"}", color = palette.text)
+            Text("Прошивка: ${state.basicInfo?.softwareVersion ?: "—"}", color = palette.text)
             AmberButton("Сменить / найти BMS", Modifier.fillMaxWidth(), onConnect)
             AmberButton(if (state.demoMode) "Перезапустить демо-режим" else "Включить демо-режим", Modifier.fillMaxWidth(), viewModel::connectDemo)
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
-            Text("Обновления", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("Версия ${state.appVersion}", color = Color.White)
-            Text(state.otaMessage.ifBlank { "Проверка GitHub Releases sonic934/bms" }, color = Color.White.copy(alpha = 0.75f))
-            if (state.otaBusy) LinearProgressIndicator(progress = { state.otaProgress }, modifier = Modifier.fillMaxWidth(), color = BmsColors.Amber)
+            Text("Обновления", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Версия ${state.appVersion}", color = palette.text)
+            Text(state.otaMessage.ifBlank { "Проверка GitHub Releases sonic934/bms" }, color = palette.muted)
+            if (state.otaBusy) LinearProgressIndicator(progress = { state.otaProgress }, modifier = Modifier.fillMaxWidth(), color = palette.amber)
             AmberButton("Проверить обновления", Modifier.fillMaxWidth()) { viewModel.checkUpdates(true) }
             val release = state.availableRelease
             if (release != null && release.isNewerThan(state.appVersion)) {
                 AmberButton("Установить ${release.tag}", Modifier.fillMaxWidth(), viewModel::downloadAndInstallUpdate)
             }
-            OutlinedTextField(token, { token = it }, label = { Text("GitHub token для закрытого репозитория") }, modifier = Modifier.fillMaxWidth())
+            BmsOutlinedTextField(token, { token = it }, label = "GitHub token для закрытого репозитория", modifier = Modifier.fillMaxWidth())
             AmberButton("Сохранить token", Modifier.fillMaxWidth()) { viewModel.setGithubToken(token) }
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
-            Text("Режим поездки", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(if (state.driveMode) "Сейчас режим поездки, в центре скорость." else "Сейчас обычный монитор, в центре ток.", color = Color.White.copy(alpha = 0.75f))
+            Text("Режим поездки", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(if (state.driveMode) "Сейчас режим поездки, в центре скорость." else "Сейчас обычный монитор, в центре ток.", color = palette.muted)
             AmberButton(if (state.driveMode) "Вернуться к монитору" else "Включить поездку", Modifier.fillMaxWidth()) {
                 viewModel.setDriveMode(!state.driveMode)
             }
-            Text("Шкала скорости", color = Color.White)
+            Text("Шкала скорости", color = palette.text)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(60, 120, 180).forEach { scale ->
                     val selected = state.speedScale == scale
                     Text(
                         "$scale",
-                        color = if (selected) Color(0xFF1A1204) else Color.White,
+                        color = if (selected) palette.onAmber else palette.text,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) BmsColors.Amber else BmsColors.SlateBorder).clickable {
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) palette.amber else palette.chipOff).clickable {
                             viewModel.setSpeedScale(scale)
                         }.padding(horizontal = 18.dp, vertical = 10.dp),
                     )
@@ -84,8 +84,8 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             }
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
-            Text("Уведомления", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("Повтор только после того, как событие пропадёт и появится снова. Пока приложение живо и опрашивает плату.", color = Color.White.copy(alpha = 0.7f))
+            Text("Уведомления", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Повтор только после того, как событие пропадёт и появится снова. Пока приложение живо и опрашивает плату.", color = palette.muted)
             ToggleRow("Защиты BMS", state.alertConfig.protectionEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(protectionEnabled = it, enabled = true)) }
             ToggleRow("Разброс ячеек", state.alertConfig.deltaEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(deltaEnabled = it, enabled = true)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,18 +93,18 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
                     val selected = state.alertConfig.deltaMvThreshold == mv
                     Text(
                         label,
-                        color = if (selected) Color(0xFF1A1204) else Color.White,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) BmsColors.Amber else BmsColors.SlateBorder).clickable {
+                        color = if (selected) palette.onAmber else palette.text,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) palette.amber else palette.chipOff).clickable {
                             viewModel.setAlertConfig(state.alertConfig.copy(deltaMvThreshold = mv))
                         }.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
             }
             var customDelta by remember(state.alertConfig.deltaMvThreshold) { mutableStateOf(state.alertConfig.deltaMvThreshold.toString()) }
-            OutlinedTextField(
+            BmsOutlinedTextField(
                 customDelta,
                 { customDelta = it.filter { ch -> ch.isDigit() }.take(4) },
-                label = { Text("Свой порог разброса, мВ") },
+                label = "Свой порог разброса, мВ",
                 modifier = Modifier.fillMaxWidth(),
             )
             AmberButton("Применить порог", Modifier.fillMaxWidth()) {
@@ -119,7 +119,7 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             ToggleRow("Высокая температура", state.alertConfig.tempEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(tempEnabled = it, enabled = true)) }
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
-            Text("Связь и экран", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Связь и экран", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             ToggleRow("Автоподключение к последней BMS", state.autoConnectLast, viewModel::setAutoConnectLast)
             ToggleRow("Автопереподключение при обрыве", state.autoReconnect, viewModel::setAutoReconnect)
             ToggleRow("Фоновый сервис", state.backgroundService, viewModel::setBackgroundService)
@@ -135,13 +135,14 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val palette = LocalBmsPalette.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Color.White, modifier = Modifier.weight(1f))
+        Text(label, color = palette.text, modifier = Modifier.weight(1f))
         Text(
             if (checked) "Вкл" else "Выкл",
-            color = if (checked) Color(0xFF1A1204) else Color.White,
+            color = if (checked) palette.onAmber else palette.text,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (checked) BmsColors.Amber else BmsColors.SlateBorder).clickable { onChange(!checked) }.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (checked) palette.amber else palette.chipOff).clickable { onChange(!checked) }.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
 }
