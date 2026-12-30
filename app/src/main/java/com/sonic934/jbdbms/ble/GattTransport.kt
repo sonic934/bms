@@ -135,11 +135,16 @@ class GattTransport(
             notifyChar = service.getCharacteristic(NOTIFY) ?: error("Характеристика FF01 не найдена")
             writeChar = service.getCharacteristic(WRITE) ?: error("Характеристика FF02 не найдена")
 
+            // Telink BLE-модули часто не отвечают на requestMtu и зависают.
+            // Запрашиваем MTU коротко и при любой задержке продолжаем с 23.
+            negotiatedMtu = 23
             mtuWaiter = CompletableDeferred()
-            if (gatt?.requestMtu(247) == true) {
-                await("MTU", 4_000) { mtuWaiter!!.await() }
-            } else {
-                negotiatedMtu = 23
+            if (gatt?.requestMtu(185) == true) {
+                try {
+                    negotiatedMtu = withTimeout(700) { mtuWaiter!!.await() }.coerceAtLeast(23)
+                } catch (_: Exception) {
+                    negotiatedMtu = 23
+                }
             }
 
             enableNotifications()
@@ -154,7 +159,8 @@ class GattTransport(
     override suspend fun write(frame: ByteArray) {
         mutex.withLock {
             val characteristic = writeChar ?: error("Нет характеристики записи")
-            val chunkSize = maxOf(20, negotiatedMtu - 3).coerceAtMost(if (negotiatedMtu <= 23) 20 else negotiatedMtu - 3)
+            // Для Telink и Xiaoxiang UART безопаснее всегда слать не больше 20 байт.
+            val chunkSize = 20
             var offset = 0
             while (offset < frame.size) {
                 val end = minOf(offset + chunkSize, frame.size)
@@ -196,11 +202,11 @@ class GattTransport(
         val gatt = gatt ?: error("GATT не создан")
         val props = characteristic.properties
         val writeType = when {
-            props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 ->
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             props and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 ->
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            else -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 ->
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
         characteristic.writeType = writeType
         var lastError: Exception? = null

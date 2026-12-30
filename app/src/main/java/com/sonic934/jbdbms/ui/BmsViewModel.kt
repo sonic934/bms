@@ -107,7 +107,27 @@ data class BmsUiState(
     val otaMessage: String = "",
     val availableRelease: GithubRelease? = null,
     val showUpdateDialog: Boolean = false,
-    val appVersion: String = "1.1.0",
+    val appVersion: String = "2.0.0",
+    val driveMode: Boolean = false,
+    val speedScale: Int = 60,
+    val keepScreenOn: Boolean = false,
+    val autoConnectLast: Boolean = true,
+    val reconnectBanner: Boolean = false,
+    val totalDistanceKm: Double = 0.0,
+    val trackPoints: Int = 0,
+    val tracks: List<com.sonic934.jbdbms.trip.SavedTrack> = emptyList(),
+    val selectedTrack: com.sonic934.jbdbms.trip.SavedTrack? = null,
+    val protections: List<com.sonic934.jbdbms.history.ProtectionSnapshot> = emptyList(),
+    val capacity: com.sonic934.jbdbms.capacity.CapacityTestState = com.sonic934.jbdbms.capacity.CapacityTestState(),
+    val capacityHistory: List<com.sonic934.jbdbms.capacity.CapacityTestResult> = emptyList(),
+    val reportCustomer: String = "",
+    val reportNote: String = "",
+    val reportComment: String = "",
+    val selectedCell: Int? = null,
+    val showAllNtc: Boolean = false,
+    val historyTab: Int = 0,
+    val mapDark: Boolean = true,
+    val routeColorByPower: Boolean = false,
 )
 
 class BmsViewModel(application: Application) : AndroidViewModel(application) {
@@ -121,6 +141,13 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private val ota = OtaUpdater(application)
     private val alerts = AlertEngine()
     private val charts = ChartBuffer()
+    private val trackStore = com.sonic934.jbdbms.data.TrackStore(application)
+    private val protectionStore = com.sonic934.jbdbms.data.ProtectionStore(application)
+    private val capacityStore = com.sonic934.jbdbms.data.CapacityStore(application)
+    private val protectionTracker = com.sonic934.jbdbms.history.ProtectionJournalTracker()
+    private val liveTrack = mutableListOf<com.sonic934.jbdbms.trip.TrackPoint>()
+    private var tripStartedAt = 0L
+    private var filteredSpeed = 0.0
 
     private val _state = MutableStateFlow(
         BmsUiState(
@@ -138,6 +165,13 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             githubToken = prefs.githubToken,
             autoCheckUpdates = prefs.autoCheckUpdates,
             session = SessionStats().reset(),
+            tracks = trackStore.all(),
+            protections = protectionStore.all(),
+            capacityHistory = capacityStore.all(),
+            totalDistanceKm = trackStore.totalDistanceKm(),
+            keepScreenOn = prefs.keepScreenOn,
+            autoConnectLast = prefs.autoConnectLast,
+            speedScale = prefs.speedScale,
         ),
     )
     val state: StateFlow<BmsUiState> = _state
@@ -158,6 +192,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { scanner.devices.collect { list -> _state.update { it.copy(devices = list) } } }
         viewModelScope.launch { scanner.scanning.collect { scanning -> _state.update { it.copy(scanning = scanning) } } }
         if (prefs.autoCheckUpdates) checkUpdates(manual = false)
+        if (prefs.autoConnectLast && !prefs.lastAddress.isNullOrBlank()) {
+            val address = prefs.lastAddress!!
+            connectDevice(ScannedDevice("Последняя BMS", address, 0, true))
+        }
     }
 
     fun refreshPermissions() {
@@ -263,14 +301,99 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         logEvent("session", "Счётчик сессии сброшен")
     }
 
+    fun setDriveMode(enabled: Boolean) { _state.update { it.copy(driveMode = enabled) } }
+    fun cycleSpeedScale() {
+        val next = when (_state.value.speedScale) { 60 -> 120; 120 -> 180; else -> 60 }
+        prefs.speedScale = next
+        _state.update { it.copy(speedScale = next) }
+    }
+    fun setKeepScreenOn(value: Boolean) { prefs.keepScreenOn = value; _state.update { it.copy(keepScreenOn = value) } }
+    fun setAutoConnectLast(value: Boolean) { prefs.autoConnectLast = value; _state.update { it.copy(autoConnectLast = value) } }
+    fun setHistoryTab(index: Int) { _state.update { it.copy(historyTab = index) } }
+    fun selectCell(index: Int?) { _state.update { it.copy(selectedCell = index) } }
+    fun toggleNtcDetails() { _state.update { it.copy(showAllNtc = !it.showAllNtc) } }
+    fun setMapDark(value: Boolean) { _state.update { it.copy(mapDark = value) } }
+    fun setRouteColorByPower(value: Boolean) { _state.update { it.copy(routeColorByPower = value) } }
+    fun selectTrack(track: com.sonic934.jbdbms.trip.SavedTrack?) { _state.update { it.copy(selectedTrack = track) } }
+    fun setReportCustomer(value: String) { _state.update { it.copy(reportCustomer = value) } }
+    fun setReportNote(value: String) { _state.update { it.copy(reportNote = value) } }
+    fun setReportComment(value: String) { _state.update { it.copy(reportComment = value) } }
+
     fun startTrip() {
         gps.start()
-        _state.update { it.copy(trip = it.trip.copy(running = true)) }
+        liveTrack.clear()
+        tripStartedAt = System.currentTimeMillis()
+        _state.update { it.copy(trip = it.trip.copy(running = true), trackPoints = 0, driveMode = true) }
         logEvent("trip", "Поездка начата")
     }
 
     fun pauseTrip() { _state.update { it.copy(trip = it.trip.copy(running = false)) } }
-    fun resetTrip() { _state.update { it.copy(trip = TripStats()) } }
+
+    fun stopAndSaveTrip() {
+        val trip = _state.value.trip
+        val ended = System.currentTimeMillis()
+        val duration = ((ended - tripStartedAt) / 1000L).coerceAtLeast(1)
+        val saved = com.sonic934.jbdbms.trip.SavedTrack(
+            id = "trip-$ended",
+            startedAtMs = tripStartedAt,
+            endedAtMs = ended,
+            distanceKm = trip.distanceKm,
+            avgSpeedKmh = trip.avgSpeedKmh,
+            maxSpeedKmh = trip.maxSpeedKmh,
+            durationSec = duration,
+            whPerKm = trip.whPerKm,
+            ahPerKm = if (trip.distanceKm > 0.02) (_state.value.session.dischargedAh / trip.distanceKm) else 0.0,
+            points = liveTrack.toList(),
+        )
+        if (saved.points.isNotEmpty() || saved.distanceKm > 0.01) trackStore.save(saved)
+        _state.update {
+            it.copy(
+                trip = it.trip.copy(running = false),
+                tracks = trackStore.all(),
+                totalDistanceKm = trackStore.totalDistanceKm(),
+            )
+        }
+        logEvent("trip", "Трек сохранён: %.2f км".format(saved.distanceKm))
+    }
+
+    fun resetTrip() {
+        liveTrack.clear()
+        _state.update { it.copy(trip = TripStats(), trackPoints = 0) }
+    }
+
+    fun exportTrackGpx(track: com.sonic934.jbdbms.trip.SavedTrack): File {
+        val file = File(getApplication<Application>().cacheDir, "${track.id}.gpx")
+        file.writeText(com.sonic934.jbdbms.trip.GpxExport.toGpx(track))
+        return file
+    }
+
+    fun startCapacityTest() {
+        val soc = _state.value.basicInfo?.rsocPercent ?: 0
+        _state.update { it.copy(capacity = com.sonic934.jbdbms.capacity.CapacityTestState(running = true, startedAtMs = System.currentTimeMillis(), startSoc = soc)) }
+    }
+
+    fun stopCapacityTest(reason: String = "остановлено вручную") {
+        val cap = _state.value.capacity
+        if (!cap.running) return
+        val nominal = _state.value.basicInfo?.nominalCapacityAh ?: 0.0
+        val result = com.sonic934.jbdbms.capacity.CapacityTestResult(
+            timestampMs = System.currentTimeMillis(),
+            dischargedAh = cap.dischargedAh,
+            dischargedWh = cap.dischargedWh,
+            nominalAh = nominal,
+            sohPercent = cap.sohPercent(nominal),
+            reason = reason,
+        )
+        capacityStore.add(result)
+        _state.update { it.copy(capacity = cap.copy(running = false), capacityHistory = capacityStore.all()) }
+    }
+
+    fun clearProtections() {
+        protectionStore.clear()
+        _state.update { it.copy(protections = emptyList()) }
+    }
+
+    fun exportProtections(): String = protectionStore.exportText()
 
     fun readEeprom() {
         viewModelScope.launch {
@@ -505,6 +628,12 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             eeprom = _state.value.eepromEdited.ifEmpty { _state.value.eepromOriginal },
             btName = _state.value.btNameEdited,
             barcode = _state.value.barcodeEdited,
+            meta = com.sonic934.jbdbms.pdf.ReportMeta(
+                customer = _state.value.reportCustomer,
+                assemblyNote = _state.value.reportNote,
+                comment = _state.value.reportComment,
+                mac = _state.value.deviceAddress,
+            ),
         )
         _state.update { it.copy(lastPdfPath = file.absolutePath) }
         return file
@@ -648,7 +777,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                     try {
                         refreshTelemetry()
                     } catch (e: Exception) {
-                        _state.update { it.copy(error = e.message ?: "Потеря телеметрии", status = "Связь потеряна") }
+                        _state.update { it.copy(error = e.message ?: "Потеря телеметрии", status = "Связь потеряна", reconnectBanner = true) }
                         logEvent("disconnect", "Связь потеряна")
                         handleDrop()
                         break
@@ -680,14 +809,50 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
         val remainingWh = BatteryMath.remainingWh(info.residualCapacityAh, info.packVoltageV)
         val demo = demoTransport
-        val speed = if (demo != null) demo.simulator.demoSpeedKmh else gps.speedKmh
+        val rawSpeed = if (demo != null) demo.simulator.demoSpeedKmh else gps.speedKmh
+        filteredSpeed = com.sonic934.jbdbms.trip.GpsJitterFilter.filteredSpeed(rawSpeed, filteredSpeed)
+        val speed = filteredSpeed
         var trip = _state.value.trip
         if (trip.running) {
             trip = if (demo != null) {
                 trip.addDemo(speed, dt, info.powerW)
             } else {
                 val loc = gps.lastLocation
-                if (loc != null) trip.addGps(loc.latitude, loc.longitude, speed, dt, info.powerW) else trip
+                if (loc != null) {
+                    val step = if (trip.lastLat != null && trip.lastLon != null) {
+                        TripStats.haversineKm(trip.lastLat, trip.lastLon, loc.latitude, loc.longitude)
+                    } else 0.0
+                    if (com.sonic934.jbdbms.trip.GpsJitterFilter.accept(speed, step) || trip.lastLat == null) {
+                        trip.addGps(loc.latitude, loc.longitude, speed, dt, info.powerW)
+                    } else trip
+                } else trip
+            }
+            val loc = gps.lastLocation
+            liveTrack += com.sonic934.jbdbms.trip.TrackPoint(
+                timestampMs = now,
+                lat = loc?.latitude ?: (55.75 + liveTrack.size * 0.0001),
+                lon = loc?.longitude ?: (37.61 + liveTrack.size * 0.0001),
+                speedKmh = speed,
+                voltageV = info.packVoltageV,
+                currentA = info.currentA,
+                powerW = info.powerW,
+                soc = info.rsocPercent,
+            )
+        }
+
+        val protectionEvent = protectionTracker.onSample(
+            now, info.protections.raw, info.protections.activeRussianLabels(),
+            info.packVoltageV, info.currentA, info.rsocPercent, info.temperaturesC, cells.millivolts,
+        )
+        if (protectionEvent != null) protectionStore.upsert(protectionEvent)
+
+        var capacity = _state.value.capacity
+        if (capacity.running) {
+            capacity = capacity.accumulate(info.currentA, info.powerW, dt)
+            if (info.protections.packUndervoltage || info.protections.cellUndervoltage) {
+                _state.update { it.copy(capacity = capacity) }
+                stopCapacityTest("отсечка UVP")
+                capacity = _state.value.capacity
             }
         }
 
@@ -722,6 +887,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 cellSession = cellSession,
                 trip = trip,
                 speedKmh = speed,
+                trackPoints = liveTrack.size,
+                protections = protectionStore.all(),
+                capacity = capacity,
+                reconnectBanner = false,
                 remainingWh = remainingWh,
                 timeToEmpty = BatteryMath.formatDuration(BatteryMath.hoursToEmpty(info.residualCapacityAh, info.currentA)),
                 timeToFull = BatteryMath.formatDuration(BatteryMath.hoursToFull(info.residualCapacityAh, info.nominalCapacityAh, info.currentA)),

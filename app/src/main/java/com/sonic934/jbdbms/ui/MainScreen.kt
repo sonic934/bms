@@ -1,17 +1,21 @@
 package com.sonic934.jbdbms.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.outlined.Power
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -21,19 +25,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.sonic934.jbdbms.ota.OtaFormat
-import com.sonic934.jbdbms.ui.charts.ChartsScreen
-import com.sonic934.jbdbms.ui.dashboard.DashboardScreen
+import com.sonic934.jbdbms.ui.control.CapacityScreen
+import com.sonic934.jbdbms.ui.control.ControlScreen
+import com.sonic934.jbdbms.ui.history.HistoryScreen
+import com.sonic934.jbdbms.ui.monitor.MonitorHubScreen
 import com.sonic934.jbdbms.ui.more.MoreScreen
+import com.sonic934.jbdbms.ui.report.ReportScreen
 import com.sonic934.jbdbms.ui.settings.SettingsScreen
-import com.sonic934.jbdbms.ui.trip.TripScreen
+import com.sonic934.jbdbms.ui.theme.BmsColors
 
 private data class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
@@ -43,10 +55,10 @@ fun MainScreen(viewModel: BmsViewModel) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val tabs = listOf(
+        Tab("history", "История", Icons.Outlined.History),
+        Tab("control", "Управление", Icons.Outlined.Power),
         Tab("monitor", "Монитор", Icons.Outlined.Speed),
-        Tab("charts", "Графики", Icons.Outlined.ShowChart),
-        Tab("trip", "Поездка", Icons.Outlined.Route),
-        Tab("settings", "Настройки", Icons.Outlined.Settings),
+        Tab("params", "Параметры", Icons.Outlined.Tune),
         Tab("more", "Ещё", Icons.Outlined.MoreHoriz),
     )
     val backStack by nav.currentBackStackEntryAsState()
@@ -60,34 +72,62 @@ fun MainScreen(viewModel: BmsViewModel) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = BmsColors.Obsidian,
         bottomBar = {
-            NavigationBar {
+            Row(
+                Modifier.fillMaxWidth().background(BmsColors.NavBar).padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
                 tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = current == tab.route || (tab.route == "more" && current.startsWith("more")),
-                        onClick = {
+                    val selected = current == tab.route || current.startsWith(tab.route)
+                    val color = when {
+                        selected && tab.route == "monitor" -> BmsColors.Amber
+                        selected -> Color.White
+                        else -> Color.White.copy(alpha = 0.45f)
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
                             nav.navigate(tab.route) {
                                 popUpTo("monitor") { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Clip) },
-                    )
+                        }.padding(horizontal = 6.dp),
+                    ) {
+                        Icon(tab.icon, contentDescription = tab.label, tint = color)
+                        Text(tab.label, color = color, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Clip, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                    }
                 }
             }
         },
     ) { padding ->
         NavHost(navController = nav, startDestination = "monitor", modifier = Modifier.padding(padding)) {
-            composable("monitor") { DashboardScreen(viewModel, state) }
-            composable("charts") { ChartsScreen(viewModel, state) }
-            composable("trip") { TripScreen(viewModel, state) }
-            composable("settings") { SettingsScreen(viewModel, state) }
-            composable("more") { MoreScreen(viewModel, state, nav) }
+            composable("monitor") {
+                MonitorHubScreen(
+                    viewModel, state,
+                    onOpenHistory = {
+                        viewModel.setHistoryTab(2)
+                        nav.navigate("history")
+                    },
+                    onOpenConnect = { nav.navigate("more/connect") },
+                )
+            }
+            composable("history") { HistoryScreen(viewModel, state) }
+            composable("control") {
+                ControlScreen(
+                    viewModel, state,
+                    onReport = { nav.navigate("control/report") },
+                    onCapacity = { nav.navigate("control/capacity") },
+                    onDiag = { nav.navigate("control/diag") },
+                )
+            }
+            composable("control/report") { ReportScreen(viewModel, state) { nav.popBackStack() } }
+            composable("control/capacity") { CapacityScreen(viewModel, state) { nav.popBackStack() } }
+            composable("control/diag") { com.sonic934.jbdbms.ui.diagnostics.DiagnosticsScreen(viewModel, state) }
+            composable("params") { SettingsScreen(viewModel, state) }
+            composable("more") { MoreScreen(viewModel, state) { nav.navigate("more/connect") } }
             composable("more/connect") { com.sonic934.jbdbms.ui.connect.ConnectScreen(viewModel, state) }
-            composable("more/diag") { com.sonic934.jbdbms.ui.diagnostics.DiagnosticsScreen(viewModel, state) }
-            composable("more/about") { com.sonic934.jbdbms.ui.more.AboutScreen(viewModel, state) }
         }
     }
 
@@ -97,13 +137,18 @@ fun MainScreen(viewModel: BmsViewModel) {
             onDismissRequest = viewModel::dismissUpdate,
             title = { Text("Доступно обновление ${release.tag}") },
             text = {
-                androidx.compose.foundation.layout.Column {
+                Column {
                     Text(release.notes.ifBlank { "Новая версия приложения." })
                     Text("Размер: ${OtaFormat.sizeText(release.apk?.sizeBytes ?: 0)}")
                     if (state.otaBusy) LinearProgressIndicator(progress = { state.otaProgress })
                 }
             },
-            confirmButton = { TextButton(onClick = viewModel::downloadAndInstallUpdate) { Text("Скачать и установить") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.downloadAndInstallUpdate()
+                    viewModel.dismissUpdate()
+                }) { Text("Скачать и установить") }
+            },
             dismissButton = { TextButton(onClick = viewModel::dismissUpdate) { Text("Позже") } },
         )
     }

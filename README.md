@@ -1,8 +1,8 @@
-# JBD BMS — Android-приложение для Jiabaida SP14S004
+# JBD BMS 2.0 — Android-приложение для Jiabaida SP14S004
 
 Нативное Android-приложение (Kotlin + Jetpack Compose, Material 3) для плат **JIABAIDA SP14S004 / SP14S004P14S30A** через UART–BLE модуль Xiaoxiang / JBD.
 
-Проверено на живой батарее `SP14S004P14S30A`, ПО 3.2, 13S, 13.00 А·ч.
+Проверено на живой батарее `SP14S004P14S30A`, ПО 3.2, 13S, 13.00 А·ч. Версия приложения 2.0.0.
 
 ## Возможности
 

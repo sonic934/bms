@@ -66,7 +66,7 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Настройки BMS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Параметры", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Чтение и запись EEPROM Jiabaida. Перед записью показывается список изменений.")
 
         Card(Modifier.fillMaxWidth()) {

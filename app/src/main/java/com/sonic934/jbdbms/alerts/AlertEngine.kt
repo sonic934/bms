@@ -7,6 +7,10 @@ data class AlertConfig(
     val enabled: Boolean = true,
     val sound: Boolean = true,
     val vibrate: Boolean = true,
+    val protectionEnabled: Boolean = true,
+    val deltaEnabled: Boolean = true,
+    val socEnabled: Boolean = true,
+    val tempEnabled: Boolean = true,
     val deltaMvThreshold: Int = 50,
     val lowSocPercent: Int = 15,
     val highTempC: Double = 55.0,
@@ -33,26 +37,26 @@ class AlertEngine {
     ): List<AlertEvent> {
         if (!config.enabled) return emptyList()
         val events = mutableListOf<AlertEvent>()
-        if (info.protections.raw != 0 && info.protections.raw != lastProtectionRaw) {
+        if (config.protectionEnabled && info.protections.raw != 0 && info.protections.raw != lastProtectionRaw) {
             events += AlertEvent(nowMs, "protection", "Защита: " + info.protections.activeRussianLabels().joinToString())
         }
         lastProtectionRaw = info.protections.raw
 
         val delta = cells?.deltaMv ?: 0
-        val deltaHigh = delta >= config.deltaMvThreshold
+        val deltaHigh = config.deltaEnabled && delta >= config.deltaMvThreshold
         if (deltaHigh && !lastDeltaAlert) {
             events += AlertEvent(nowMs, "delta", "Разброс ячеек ${delta} мВ выше порога ${config.deltaMvThreshold} мВ")
         }
         lastDeltaAlert = deltaHigh
 
-        val socLow = info.rsocPercent <= config.lowSocPercent
+        val socLow = config.socEnabled && info.rsocPercent <= config.lowSocPercent
         if (socLow && !lastSocAlert) {
             events += AlertEvent(nowMs, "soc", "Низкий заряд: ${info.rsocPercent}%")
         }
         lastSocAlert = socLow
 
         val maxTemp = info.temperaturesC.maxOrNull() ?: -100.0
-        val tempHigh = maxTemp >= config.highTempC
+        val tempHigh = config.tempEnabled && maxTemp >= config.highTempC
         if (tempHigh && !lastTempAlert) {
             events += AlertEvent(nowMs, "temp", "Высокая температура: %.1f °C".format(maxTemp))
         }

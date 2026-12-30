@@ -37,6 +37,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean("auto_check_updates", true)
         set(value) { prefs.edit().putBoolean("auto_check_updates", value).apply() }
 
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("keep_screen", false)
+        set(value) { prefs.edit().putBoolean("keep_screen", value).apply() }
+
+    var autoConnectLast: Boolean
+        get() = prefs.getBoolean("auto_connect_last", true)
+        set(value) { prefs.edit().putBoolean("auto_connect_last", value).apply() }
+
+    var speedScale: Int
+        get() = prefs.getInt("speed_scale", 60)
+        set(value) { prefs.edit().putInt("speed_scale", value).apply() }
+
     var backgroundService: Boolean
         get() = prefs.getBoolean("bg_service", false)
         set(value) { prefs.edit().putBoolean("bg_service", value).apply() }
