@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.sonic934.jbdbms.history.ProtectionSnapshot
+import com.sonic934.jbdbms.history.journalDetailLine
+import com.sonic934.jbdbms.history.journalSummaryLine
 import com.sonic934.jbdbms.map.OsmTiles
 import com.sonic934.jbdbms.map.TileCache
 import com.sonic934.jbdbms.trip.SavedTrack
@@ -73,10 +76,12 @@ fun HistoryScreen(viewModel: BmsViewModel, state: BmsUiState) {
                 )
             }
         }
-        when (state.historyTab) {
-            0 -> ChartsPane(viewModel, state)
-            1 -> TracksPane(viewModel, state)
-            else -> ProtectionsPane(viewModel, state)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (state.historyTab) {
+                0 -> ChartsPane(viewModel, state)
+                1 -> TracksPane(viewModel, state)
+                else -> ProtectionsPane(viewModel, state)
+            }
         }
     }
 
@@ -95,7 +100,7 @@ fun HistoryScreen(viewModel: BmsViewModel, state: BmsUiState) {
 @Composable
 private fun ChartsPane(viewModel: BmsViewModel, state: BmsUiState) {
     val palette = LocalBmsPalette.current
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(60_000L to "1м", 300_000L to "5м", 900_000L to "15м", Long.MAX_VALUE / 4 to "Всё").forEach { (ms, label) ->
                 Text(
@@ -160,7 +165,7 @@ private fun TracksPane(viewModel: BmsViewModel, state: BmsUiState) {
         TrackMap(viewModel, state, selected)
         return
     }
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.tracks.isEmpty()) Text("Сохранённых треков пока нет. Запишите поездку на вкладке Монитор → Режим поездки.", color = palette.muted)
         state.tracks.forEach { track ->
             ObsidianCard(Modifier.fillMaxWidth().clickable { viewModel.selectTrack(track) }) {
@@ -196,7 +201,7 @@ private fun TrackMap(viewModel: BmsViewModel, state: BmsUiState, track: SavedTra
         tiles = loaded
         tileError = if (loaded.isEmpty()) "Не удалось загрузить тайлы карты. Проверьте интернет." else null
     }
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AmberButton("Назад") { viewModel.selectTrack(null) }
             AmberButton(if (state.mapDark) "Светлая карта" else "Тёмная карта") { viewModel.setMapDark(!state.mapDark) }
@@ -269,7 +274,7 @@ private fun TrackMap(viewModel: BmsViewModel, state: BmsUiState, track: SavedTra
 private fun ProtectionsPane(viewModel: BmsViewModel, state: BmsUiState) {
     val palette = LocalBmsPalette.current
     val context = LocalContext.current
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AmberButton("Экспорт") {
                 val text = viewModel.exportProtections()
@@ -294,7 +299,7 @@ private fun ProtectionsPane(viewModel: BmsViewModel, state: BmsUiState) {
             ObsidianCard(Modifier.fillMaxWidth().clickable { viewModel.selectProtection(item.timestampMs) }) {
                 Text(item.labels.joinToString().ifBlank { "Защита 0x%04X".format(item.flagsRaw) }, color = palette.coral, fontWeight = FontWeight.Bold)
                 Text(SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(item.timestampMs)), color = palette.text)
-                Text("U %.2f В  I %+.2f А  SOC ${item.soc}%".format(item.voltageV, item.currentA), color = palette.text)
+                Text(item.journalSummaryLine(), color = palette.text)
                 Text("Ячейки: ${item.cellsMv.joinToString()}", color = palette.muted, fontSize = 12.sp)
                 Text(item.durationMs?.let { "Длительность ${it / 1000} с" } ?: "Ещё активна", color = palette.amber)
             }
@@ -309,7 +314,7 @@ private fun ProtectionDetail(item: ProtectionSnapshot) {
         Text("Срабатывание защиты", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.text)
         Text(item.labels.joinToString().ifBlank { "Защита 0x%04X".format(item.flagsRaw) }, color = palette.text)
         Text(SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(item.timestampMs)), color = palette.text)
-        Text("Напряжение %.2f В, ток %+.2f А, SOC ${item.soc}%".format(item.voltageV, item.currentA), color = palette.text)
+        Text(item.journalDetailLine(), color = palette.text)
         Text("Температуры: ${item.temperaturesC.joinToString { "%.1f °C".format(it) }}", color = palette.text)
         Text("Ячейки, мВ:", color = palette.text)
         item.cellsMv.forEachIndexed { i, mv -> Text("${i + 1}: $mv", color = palette.text) }
