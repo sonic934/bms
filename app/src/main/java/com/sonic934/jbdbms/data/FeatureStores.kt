@@ -31,6 +31,13 @@ class TrackStore(context: Context) {
         file.writeText(array.toString())
     }
 
+    fun delete(id: String) {
+        val items = all().filterNot { it.id == id }
+        val array = JSONArray()
+        items.forEach { array.put(toJson(it)) }
+        file.writeText(array.toString())
+    }
+
     fun totalDistanceKm(): Double = all().sumOf { it.distanceKm }
 
     private fun toJson(track: SavedTrack): JSONObject {

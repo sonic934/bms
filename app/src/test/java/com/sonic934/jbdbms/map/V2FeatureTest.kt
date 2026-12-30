@@ -24,6 +24,9 @@ class V2FeatureTest {
         assertTrue(OsmTiles.url(tiles.first(), dark = false).contains("openstreetmap"))
         assertTrue(OsmTiles.url(tiles.first(), dark = true).contains("cartocdn"))
         assertEquals("d_12_1_2", TileId(12, 1, 2).cacheKey(true))
+        assertTrue(OsmTiles.USER_AGENT.contains("JBD-BMS-Android"))
+        assertTrue(OsmTiles.USER_AGENT.contains("sonic934/bms"))
+        assertTrue(OsmTiles.metersPerPixel(55.75, 14) > 0.0)
     }
 
     @Test
@@ -60,6 +63,18 @@ class V2FeatureTest {
         assertEquals(listOf(3785, 3782), started!!.cellsMv)
         val closed = tracker.onSample(4000, 0, emptyList(), 49.2, 0.0, 71, listOf(21.2), listOf(3785, 3782))
         assertEquals(3000L, closed!!.durationMs)
+    }
+
+    @Test
+    fun protectionJournalPersistsNewFlagAfterChange() {
+        val tracker = ProtectionJournalTracker()
+        val first = tracker.drainChanged(1000, 0x0002, listOf("Недонапряжение ячейки"), 49.2, 0.0, 71, listOf(21.2), listOf(3785, 3782))
+        assertEquals(1, first.size)
+        val changed = tracker.drainChanged(2500, 0x0001, listOf("Перенапряжение ячейки"), 50.1, 1.0, 80, listOf(22.0), listOf(4200, 4190))
+        assertEquals(2, changed.size)
+        assertEquals(1500L, changed[0].durationMs)
+        assertEquals(0x0001, changed[1].flagsRaw)
+        assertEquals(listOf(4200, 4190), tracker.activeSnapshot()!!.cellsMv)
     }
 
     @Test

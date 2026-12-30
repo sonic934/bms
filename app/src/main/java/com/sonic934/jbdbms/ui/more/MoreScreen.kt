@@ -47,7 +47,7 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             Text("Плата: ${state.hardware?.model ?: "—"}", color = Color.White)
             Text("Прошивка: ${state.basicInfo?.softwareVersion ?: "—"}", color = Color.White)
             AmberButton("Сменить / найти BMS", Modifier.fillMaxWidth(), onConnect)
-            AmberButton(if (state.demoMode) "Демо уже включено" else "Включить демо-режим", Modifier.fillMaxWidth(), viewModel::connectDemo)
+            AmberButton(if (state.demoMode) "Перезапустить демо-режим" else "Включить демо-режим", Modifier.fillMaxWidth(), viewModel::connectDemo)
         }
         ObsidianCard(Modifier.fillMaxWidth()) {
             Text("Обновления", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -55,8 +55,9 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             Text(state.otaMessage.ifBlank { "Проверка GitHub Releases sonic934/bms" }, color = Color.White.copy(alpha = 0.75f))
             if (state.otaBusy) LinearProgressIndicator(progress = { state.otaProgress }, modifier = Modifier.fillMaxWidth(), color = BmsColors.Amber)
             AmberButton("Проверить обновления", Modifier.fillMaxWidth()) { viewModel.checkUpdates(true) }
-            if (state.availableRelease != null) {
-                AmberButton("Установить ${state.availableRelease.tag}", Modifier.fillMaxWidth(), viewModel::downloadAndInstallUpdate)
+            val release = state.availableRelease
+            if (release != null && release.isNewerThan(state.appVersion)) {
+                AmberButton("Установить ${release.tag}", Modifier.fillMaxWidth(), viewModel::downloadAndInstallUpdate)
             }
             OutlinedTextField(token, { token = it }, label = { Text("GitHub token для закрытого репозитория") }, modifier = Modifier.fillMaxWidth())
             AmberButton("Сохранить token", Modifier.fillMaxWidth()) { viewModel.setGithubToken(token) }
@@ -76,7 +77,7 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
                         color = if (selected) Color(0xFF1A1204) else Color.White,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) BmsColors.Amber else BmsColors.SlateBorder).clickable {
-                            while (viewModel.state.value.speedScale != scale) viewModel.cycleSpeedScale()
+                            viewModel.setSpeedScale(scale)
                         }.padding(horizontal = 18.dp, vertical = 10.dp),
                     )
                 }
@@ -99,6 +100,21 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
                     )
                 }
             }
+            var customDelta by remember(state.alertConfig.deltaMvThreshold) { mutableStateOf(state.alertConfig.deltaMvThreshold.toString()) }
+            OutlinedTextField(
+                customDelta,
+                { customDelta = it.filter { ch -> ch.isDigit() }.take(4) },
+                label = { Text("Свой порог разброса, мВ") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            AmberButton("Применить порог", Modifier.fillMaxWidth()) {
+                val mv = customDelta.toIntOrNull()
+                if (mv == null || mv < 5 || mv > 500) {
+                    viewModel.showUserError("Порог должен быть от 5 до 500 мВ")
+                } else {
+                    viewModel.setAlertConfig(state.alertConfig.copy(deltaMvThreshold = mv, deltaEnabled = true, enabled = true))
+                }
+            }
             ToggleRow("Низкий заряд", state.alertConfig.socEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(socEnabled = it, enabled = true)) }
             ToggleRow("Высокая температура", state.alertConfig.tempEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(tempEnabled = it, enabled = true)) }
         }
@@ -109,7 +125,10 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             ToggleRow("Фоновый сервис", state.backgroundService, viewModel::setBackgroundService)
             ToggleRow("Не гасить экран в поездке", state.keepScreenOn, viewModel::setKeepScreenOn)
             ToggleRow("Тёмная тема", state.darkThemeOverride != false) { viewModel.setDarkTheme(it) }
-            if (state.connected) AmberButton("Отключить", Modifier.fillMaxWidth(), viewModel::disconnect)
+            AmberButton(if (state.connected) "Отключить" else "Нет активного соединения", Modifier.fillMaxWidth()) {
+                if (state.connected) viewModel.disconnect()
+                else viewModel.showNeedConnection("Отключение")
+            }
         }
     }
 }

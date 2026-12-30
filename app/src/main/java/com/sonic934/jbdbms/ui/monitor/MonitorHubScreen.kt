@@ -1,5 +1,8 @@
 package com.sonic934.jbdbms.ui.monitor
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonic934.jbdbms.ui.BmsUiState
@@ -47,6 +51,11 @@ import com.sonic934.jbdbms.ui.theme.BmsColors
 @Composable
 fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: () -> Unit, onOpenConnect: () -> Unit) {
     var pendingMos by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    var showNtcSheet by remember { mutableStateOf(false) }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.startTrip()
+        else viewModel.showNeedConnection("Геолокация отклонена, запись трека")
+    }
     Box(Modifier.fillMaxSize().background(BmsColors.OceanBrush)) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -67,9 +76,9 @@ fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: 
                     }
                 }
             } else if (state.driveMode) {
-                DrivePane(viewModel, state)
+                DrivePane(viewModel, state, locationLauncher::launch)
             } else {
-                MonitorPane(viewModel, state, onOpenHistory) { pendingMos = it }
+                MonitorPane(viewModel, state, onOpenHistory, onShowNtc = { showNtcSheet = true }) { pendingMos = it }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -90,6 +99,17 @@ fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: 
             },
             dismissButton = { TextButton(onClick = { pendingMos = null }) { Text("Отмена") } },
         )
+    }
+
+    if (showNtcSheet) {
+        ModalBottomSheet(onDismissRequest = { showNtcSheet = false }) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Датчики температуры", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                val temps = info?.temperaturesC.orEmpty()
+                if (temps.isEmpty()) Text("Нет данных NTC. Подключите BMS или включите демо-режим.")
+                temps.forEachIndexed { i, t -> Text("NTC ${i + 1}: %.1f °C".format(t).replace('.', ',')) }
+            }
+        }
     }
 
     val cellIndex = state.selectedCell
@@ -113,23 +133,23 @@ fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: 
 
 @Composable
 private fun Header(state: BmsUiState, viewModel: BmsViewModel, onOpenConnect: () -> Unit) {
-    val saved = state.savedDevices
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("<", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
-            if (saved.isNotEmpty()) {
-                val idx = saved.indexOfFirst { it.address == state.deviceAddress }.let { if (it <= 0) saved.lastIndex else it - 1 }
-                viewModel.connectSaved(saved[idx])
-            } else onOpenConnect()
+            if (!viewModel.switchSavedDevice(-1)) onOpenConnect()
         }.padding(8.dp))
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(state.hardware?.model ?: state.deviceName.ifBlank { "JBD BMS" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(state.deviceAddress.ifBlank { "нет связи" }, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+            Text(
+                state.hardware?.model ?: state.deviceName.ifBlank { "JBD BMS" },
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(state.deviceAddress.ifBlank { "нет связи" }, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)
         }
         Text(">", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable {
-            if (saved.isNotEmpty()) {
-                val idx = saved.indexOfFirst { it.address == state.deviceAddress }.let { if (it < 0 || it == saved.lastIndex) 0 else it + 1 }
-                viewModel.connectSaved(saved[idx])
-            } else onOpenConnect()
+            if (!viewModel.switchSavedDevice(1)) onOpenConnect()
         }.padding(8.dp))
     }
 }
@@ -154,20 +174,21 @@ private fun Seg(text: String, selected: Boolean, modifier: Modifier, onClick: ()
 }
 
 @Composable
-private fun MonitorPane(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: () -> Unit, onMos: (Pair<Boolean, Boolean>) -> Unit) {
+private fun MonitorPane(
+    viewModel: BmsViewModel,
+    state: BmsUiState,
+    onOpenHistory: () -> Unit,
+    onShowNtc: () -> Unit,
+    onMos: (Pair<Boolean, Boolean>) -> Unit,
+) {
     val info = state.basicInfo ?: return
     val cells = state.cells
     CurrentDial(info.currentA, info.rsocPercent)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         val temp = info.temperaturesC.firstOrNull()
-        StatCircle(temp?.let { "%.1f".format(it).replace('.', ',') } ?: "—", "Температура (°C)", BmsColors.Blue, viewModel::toggleNtcDetails)
+        StatCircle(temp?.let { "%.1f".format(it).replace('.', ',') } ?: "—", "Температура (°C)", BmsColors.Blue, onShowNtc)
         StatCircle(if (info.currentA < -0.05) state.timeToEmpty else if (info.currentA > 0.05) state.timeToFull else "—", "Времени осталось", BmsColors.Orange)
         StatCircle("%.1f".format(info.packVoltageV).replace('.', ','), "Общее напряжение (В)", BmsColors.Emerald)
-    }
-    if (state.showAllNtc) {
-        GlassCard(Modifier.fillMaxWidth()) {
-            Column { info.temperaturesC.forEachIndexed { i, t -> Text("NTC ${i + 1}: %.1f °C".format(t), color = Color.White) } }
-        }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Mini("Оставшийся", "%.2f А·ч".format(info.residualCapacityAh).replace('.', ','), Modifier.weight(1f))
@@ -191,8 +212,15 @@ private fun MonitorPane(viewModel: BmsViewModel, state: BmsUiState, onOpenHistor
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("Защита", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                val labels = info.protections.activeRussianLabels()
-                Text(if (labels.isEmpty()) "нет активных" else labels.joinToString(), color = if (labels.isEmpty()) BmsColors.Emerald else BmsColors.Coral)
+                val labels = info.protections.activeRussianLabels().toMutableList()
+                if (!info.fet.chargeEnabled) labels += "Зарядный ключ отключён вручную"
+                if (!info.fet.dischargeEnabled) labels += "Ключ нагрузки отключён вручную"
+                Text(
+                    if (labels.isEmpty()) "нет активных" else labels.joinToString(),
+                    color = if (labels.isEmpty()) BmsColors.Emerald else BmsColors.Coral,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("Балансировка", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
@@ -243,7 +271,7 @@ private fun MonitorPane(viewModel: BmsViewModel, state: BmsUiState, onOpenHistor
 }
 
 @Composable
-private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState) {
+private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocation: (String) -> Unit) {
     val info = state.basicInfo
     Speedometer(state.speedKmh, state.speedScale, info?.rsocPercent ?: 0, viewModel::cycleSpeedScale)
     GlassCard(Modifier.fillMaxWidth()) {
@@ -279,7 +307,15 @@ private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState) {
             Text("Оценка: %.3f А·ч/км · %.1f Вт·ч/км при %.0f км/ч".format(ahKm, state.trip.whPerKm, state.speedKmh).replace('.', ','), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AmberButton(if (state.trip.running) "Стоп · сохранить" else "Старт трека", Modifier.weight(1f)) {
-                    if (state.trip.running) viewModel.stopAndSaveTrip() else viewModel.startTrip()
+                    if (state.trip.running) {
+                        viewModel.stopAndSaveTrip()
+                    } else if (!state.demoMode && !state.connected) {
+                        viewModel.showNeedConnection("Запись трека")
+                    } else if (!state.demoMode) {
+                        requestLocation(Manifest.permission.ACCESS_FINE_LOCATION)
+                    } else {
+                        viewModel.startTrip()
+                    }
                 }
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = viewModel::resetTrip).padding(12.dp),
@@ -295,7 +331,7 @@ private fun Mini(label: String, value: String, modifier: Modifier) {
     GlassCard(modifier) {
         Column {
             Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
-            Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -303,7 +339,7 @@ private fun Mini(label: String, value: String, modifier: Modifier) {
 @Composable
 private fun Stat(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text(label, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+        Text(label, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

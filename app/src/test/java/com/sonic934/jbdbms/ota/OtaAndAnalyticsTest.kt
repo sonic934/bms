@@ -13,6 +13,7 @@ import com.sonic934.jbdbms.protocol.FetStatus
 import com.sonic934.jbdbms.protocol.ProtectionFlags
 import com.sonic934.jbdbms.protocol.BasicInfo
 import com.sonic934.jbdbms.protocol.CellVoltages
+import com.sonic934.jbdbms.ui.components.cellFill
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +26,19 @@ class OtaAndAnalyticsTest {
         assertTrue(AppVersion.parse("1.1.0") > AppVersion.parse("1.0.9"))
         assertEquals(0, AppVersion.parse("1.1.0").compareTo(AppVersion.parse("v1.1.0")))
         assertFalse(AppVersion.parse("1.0.0") > AppVersion.parse("1.1.0"))
+    }
+
+    @Test
+    fun debugBuildSeesGithubReleaseCorrectly() {
+        val current = "2.0.0-debug"
+        val latest210 = GithubRelease("v2.1.0", "JBD BMS v2.1.0", "", AppVersion.parse("v2.1.0"), null)
+        val latest200 = GithubRelease("v2.0.0", "JBD BMS v2.0.0", "", AppVersion.parse("v2.0.0"), null)
+        assertTrue(latest210.isNewerThan(current))
+        assertFalse(latest200.isNewerThan(current))
+        assertFalse(latest200.isNewerThan("2.0.0"))
+        assertTrue(AppVersion.parse("v2.1.0") > AppVersion.parse("2.0.0-debug"))
+        assertEquals(0, AppVersion.parse("2.0.0-debug").compareTo(AppVersion.parse("v2.0.0")))
+        assertEquals(0, AppVersion.parse("2.1.0-debug").compareTo(AppVersion.parse("v2.1.0")))
     }
 
     @Test
@@ -45,6 +59,56 @@ class OtaAndAnalyticsTest {
         assertEquals("jbd-bms-app.apk", release.apk?.name)
         assertEquals(1234567L, release.apk?.sizeBytes)
         assertTrue(release.isNewerThan("1.1.0-debug"))
+    }
+
+    @Test
+    fun otaRedirectsStripAuthOnCdnAndKeepOnGithub() {
+        assertTrue(OtaHttp.isRedirect(301))
+        assertTrue(OtaHttp.isRedirect(302))
+        assertTrue(OtaHttp.isRedirect(307))
+        assertTrue(OtaHttp.isRedirect(308))
+        assertFalse(OtaHttp.isRedirect(200))
+        assertTrue(OtaHttp.shouldSendAuthorization("https://api.github.com/repos/sonic934/bms/releases/latest", "tok"))
+        assertTrue(OtaHttp.shouldSendAuthorization("https://github.com/sonic934/bms/releases/download/v2.1.0/jbd-bms-app.apk", "tok"))
+        assertFalse(OtaHttp.shouldSendAuthorization("https://objects.githubusercontent.com/github-production-release-asset/1/2", "tok"))
+        assertFalse(OtaHttp.shouldSendAuthorization("https://release-assets.githubusercontent.com/foo", "tok"))
+        assertFalse(OtaHttp.shouldSendAuthorization("https://api.github.com/x", ""))
+        val next = OtaHttp.resolveRedirect(
+            "https://github.com/sonic934/bms/releases/download/v2.1.0/jbd-bms-app.apk",
+            "https://objects.githubusercontent.com/github-production-release-asset/abc",
+        )
+        assertTrue(next.contains("objects.githubusercontent.com"))
+        val relative = OtaHttp.resolveRedirect("https://github.com/sonic934/bms/releases/download/v2.1.0/app.apk", "/cdn/app.apk")
+        assertEquals("https://github.com/cdn/app.apk", relative)
+    }
+
+    @Test
+    fun apkMagicAndEmptyFileRejected() {
+        assertTrue(OtaHttp.isApkMagic(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00)))
+        assertFalse(OtaHttp.isApkMagic(byteArrayOf(0x00, 0x01, 0x02)))
+        assertFalse(OtaHttp.isApkMagic("<htm".toByteArray()))
+        try {
+            OtaHttp.validateApkFile(0, byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+            throw AssertionError("empty file must fail")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("пустой"))
+        }
+        try {
+            OtaHttp.validateApkFile(12, "<html>".toByteArray())
+            throw AssertionError("html must fail")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("APK"))
+        }
+        OtaHttp.validateApkFile(100, byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+    }
+
+    @Test
+    fun cellFillMathUsesUvpOvpWindow() {
+        assertEquals(0f, cellFill(2800, 2800, 4250), 0.001f)
+        assertEquals(1f, cellFill(4250, 2800, 4250), 0.001f)
+        val mid = cellFill(3525, 2800, 4250)
+        assertTrue(mid in 0.45f..0.55f)
+        assertEquals(0f, cellFill(2000, 2800, 4250), 0.001f)
     }
 
     @Test

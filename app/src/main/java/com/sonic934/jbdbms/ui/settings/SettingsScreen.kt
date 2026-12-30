@@ -71,9 +71,16 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!state.connected) {
+                    Text("Нет связи с BMS. Подключитесь или включите демо-режим, иначе чтение и запись EEPROM недоступны.")
+                    OutlinedButton(onClick = viewModel::connectDemo) { Text("Включить демо-режим") }
+                }
                 Button(
-                    onClick = viewModel::readEeprom,
-                    enabled = state.connected && !state.eepromBusy,
+                    onClick = {
+                        if (!state.connected) viewModel.showNeedConnection("Чтение EEPROM")
+                        else viewModel.readEeprom()
+                    },
+                    enabled = !state.eepromBusy,
                 ) { Text("Прочитать все параметры") }
                 if (state.eepromBusy) {
                     LinearProgressIndicator(progress = { state.eepromProgress }, modifier = Modifier.fillMaxWidth())
@@ -81,8 +88,13 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                 if (state.eepromMessage.isNotBlank()) Text(state.eepromMessage)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { exportLauncher.launch("jbd-eeprom.json") },
-                        enabled = state.eepromEdited.isNotEmpty(),
+                        onClick = {
+                            if (state.eepromEdited.isEmpty() && state.eepromOriginal.isEmpty()) {
+                                viewModel.showUserError("Сначала прочитайте EEPROM или импортируйте JSON")
+                            } else {
+                                exportLauncher.launch("jbd-eeprom.json")
+                            }
+                        },
                     ) { Text("Экспорт JSON") }
                     OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) {
                         Text("Импорт JSON")
@@ -90,11 +102,19 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                 }
                 Button(
                     onClick = {
-                        val diff = viewModel.currentDiff()
-                        if (diff.any { it.address == 0x38 || it.address == 0x39 }) hwWarning = true
-                        else showDiff = true
+                        when {
+                            !state.connected -> viewModel.showNeedConnection("Запись EEPROM")
+                            state.eepromOriginal.isEmpty() -> viewModel.showUserError("Сначала прочитайте EEPROM")
+                            state.eepromBusy -> viewModel.showUserError("Дождитесь окончания текущей операции EEPROM")
+                            else -> {
+                                val diff = viewModel.currentDiff()
+                                if (diff.isEmpty()) viewModel.showUserError("Изменений нет")
+                                else if (diff.any { it.address == 0x38 || it.address == 0x39 }) hwWarning = true
+                                else showDiff = true
+                            }
+                        }
                     },
-                    enabled = state.connected && state.eepromOriginal.isNotEmpty() && !state.eepromBusy,
+                    enabled = !state.eepromBusy,
                 ) { Text("Записать в EEPROM") }
             }
         }
@@ -104,13 +124,16 @@ fun SettingsScreen(viewModel: BmsViewModel, state: BmsUiState) {
                 Text("Быстрые пресеты", fontWeight = FontWeight.Bold)
                 Text("Пресет только заполняет редактор. Запись выполняется после просмотра изменений.")
                 EepromPresets.all.forEach { preset ->
-                    OutlinedButton(onClick = { viewModel.applyPreset(preset.id) }, enabled = state.eepromEdited.isNotEmpty()) {
+                    OutlinedButton(onClick = {
+                        if (state.eepromEdited.isEmpty()) viewModel.showUserError("Сначала прочитайте EEPROM или импортируйте JSON")
+                        else viewModel.applyPreset(preset.id)
+                    }) {
                         Text(preset.titleRu)
                     }
                 }
                 OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("Имя профиля EEPROM") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { viewModel.saveProfile(profileName) }, enabled = state.eepromEdited.isNotEmpty()) { Text("Сохранить профиль") }
+                    OutlinedButton(onClick = { viewModel.saveProfile(profileName) }) { Text("Сохранить профиль") }
                 }
                 state.profiles.forEach { profile ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

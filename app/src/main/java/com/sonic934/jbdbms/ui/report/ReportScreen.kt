@@ -22,6 +22,7 @@ import androidx.core.content.FileProvider
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
 import com.sonic934.jbdbms.ui.components.AmberButton
+import com.sonic934.jbdbms.ui.components.GhostButton
 import com.sonic934.jbdbms.ui.components.ObsidianCard
 import com.sonic934.jbdbms.ui.theme.BmsColors
 import java.text.SimpleDateFormat
@@ -42,6 +43,9 @@ fun ReportScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit)
         OutlinedTextField(state.reportCustomer, viewModel::setReportCustomer, label = { Text("Заказчик") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(state.reportNote, viewModel::setReportNote, label = { Text("Пометка сборки") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(state.reportComment, viewModel::setReportComment, label = { Text("Комментарий или рекомендация") }, modifier = Modifier.fillMaxWidth())
+        if (state.basicInfo == null) {
+            Text("Нет снимка батареи. Подключите BMS или включите демо — PDF всё равно можно сформировать, но поля будут пустыми.", color = BmsColors.Amber)
+        }
         AmberButton("Сделать PDF", Modifier.fillMaxWidth()) {
             val file = viewModel.exportPdf()
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -52,7 +56,7 @@ fun ReportScreen(viewModel: BmsViewModel, state: BmsUiState, onBack: () -> Unit)
             }
             context.startActivity(Intent.createChooser(share, "Отправить PDF"))
         }
-        AmberButton("Назад", Modifier.fillMaxWidth(), onBack)
+        GhostButton("Назад", Modifier.fillMaxWidth(), onBack)
         ObsidianCard(Modifier.fillMaxWidth()) {
             Text("Отчёт по сборке", color = Color.White, fontWeight = FontWeight.Bold)
             Text("Это снимок на момент формирования, не журнал поездки.", color = Color.White.copy(alpha = 0.7f))

@@ -57,7 +57,11 @@ class BleScanner(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun start() {
-        val scanner = adapter?.bluetoothLeScanner ?: return
+        val scanner = adapter?.bluetoothLeScanner
+        if (scanner == null) {
+            _scanning.value = false
+            return
+        }
         found.clear()
         _devices.value = emptyList()
         val settings = ScanSettings.Builder()

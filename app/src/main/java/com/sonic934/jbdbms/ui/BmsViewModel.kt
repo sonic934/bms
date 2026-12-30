@@ -107,7 +107,12 @@ data class BmsUiState(
     val otaMessage: String = "",
     val availableRelease: GithubRelease? = null,
     val showUpdateDialog: Boolean = false,
-    val appVersion: String = "2.0.0",
+    val appVersion: String = "2.1.0",
+    val notice: String? = null,
+    val pendingInstallApk: String? = null,
+    val showInstallPermissionDialog: Boolean = false,
+    val selectedProtectionTs: Long? = null,
+    val customDeltaDraft: String = "",
     val driveMode: Boolean = false,
     val speedScale: Int = 60,
     val keepScreenOn: Boolean = false,
@@ -172,6 +177,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             keepScreenOn = prefs.keepScreenOn,
             autoConnectLast = prefs.autoConnectLast,
             speedScale = prefs.speedScale,
+            appVersion = currentVersionName(),
         ),
     )
     val state: StateFlow<BmsUiState> = _state
@@ -187,15 +193,13 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private var lastSampleMs = 0L
     private var prevCells: IntArray? = null
     private var prevCurrent: Double? = null
+    private var autoConnectDone = false
 
     init {
         viewModelScope.launch { scanner.devices.collect { list -> _state.update { it.copy(devices = list) } } }
         viewModelScope.launch { scanner.scanning.collect { scanning -> _state.update { it.copy(scanning = scanning) } } }
         if (prefs.autoCheckUpdates) checkUpdates(manual = false)
-        if (prefs.autoConnectLast && !prefs.lastAddress.isNullOrBlank()) {
-            val address = prefs.lastAddress!!
-            connectDevice(ScannedDevice("Последняя BMS", address, 0, true))
-        }
+        maybeAutoConnect()
     }
 
     fun refreshPermissions() {
@@ -206,6 +210,29 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 bluetoothEnabled = scanner.bluetoothEnabled(),
             )
         }
+        maybeAutoConnect()
+        resumePendingInstall()
+    }
+
+    fun onResumeFromInstaller() {
+        resumePendingInstall()
+    }
+
+    private fun maybeAutoConnect() {
+        if (autoConnectDone) return
+        if (_state.value.connected || _state.value.connecting) return
+        if (!prefs.autoConnectLast) return
+        if (!_state.value.permissionsGranted) return
+        val address = prefs.lastAddress ?: return
+        if (address.isBlank()) return
+        autoConnectDone = true
+        connectDevice(ScannedDevice("Последняя BMS", address, 0, true))
+    }
+
+    fun setSpeedScale(scale: Int) {
+        val next = when (scale) { 60, 120, 180 -> scale; else -> 60 }
+        prefs.speedScale = next
+        _state.update { it.copy(speedScale = next, notice = "Шкала скорости: $next км/ч") }
     }
 
     fun setFilterJbdOnly(value: Boolean) { prefs.filterJbdOnly = value; _state.update { it.copy(filterJbdOnly = value) } }
@@ -213,7 +240,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     fun setPollInterval(ms: Long) { prefs.pollIntervalMs = ms; _state.update { it.copy(pollIntervalMs = ms) } }
     fun setDarkTheme(value: Boolean?) { prefs.darkTheme = value; _state.update { it.copy(darkThemeOverride = value ?: true) } }
     fun setChartWindow(ms: Long) { _state.update { it.copy(chartWindowMs = ms, chartSamples = charts.window(ms)) } }
-    fun setGithubToken(value: String) { prefs.githubToken = value; _state.update { it.copy(githubToken = value) } }
+    fun setGithubToken(value: String) {
+        prefs.githubToken = value
+        _state.update { it.copy(githubToken = value, notice = "GitHub token сохранён") }
+    }
     fun setAutoCheckUpdates(value: Boolean) { prefs.autoCheckUpdates = value; _state.update { it.copy(autoCheckUpdates = value) } }
     fun setAlertConfig(config: AlertConfig) { prefs.alertConfig = config; _state.update { it.copy(alertConfig = config) } }
 
@@ -281,16 +311,46 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearError() { _state.update { it.copy(error = null) } }
+    fun clearNotice() { _state.update { it.copy(notice = null) } }
     fun dismissUpdate() { _state.update { it.copy(showUpdateDialog = false) } }
+    fun dismissInstallPermission() { _state.update { it.copy(showInstallPermissionDialog = false) } }
+
+    fun showNeedConnection(action: String) {
+        _state.update {
+            it.copy(error = "$action: нет связи с BMS. Подключитесь или включите демо-режим.")
+        }
+    }
+
+    fun showUserError(message: String) {
+        _state.update { it.copy(error = message) }
+    }
+
+    fun showNotice(message: String) {
+        _state.update { it.copy(notice = message) }
+    }
 
     fun toggleCharge(enable: Boolean) {
-        val info = _state.value.basicInfo ?: return
+        if (!ensureConnected("Переключение зарядки")) return
+        val info = _state.value.basicInfo ?: run {
+            showNeedConnection("Переключение зарядки")
+            return
+        }
         setMosfets(chargeOn = enable, dischargeOn = info.fet.dischargeEnabled)
     }
 
     fun toggleDischarge(enable: Boolean) {
-        val info = _state.value.basicInfo ?: return
+        if (!ensureConnected("Переключение нагрузки")) return
+        val info = _state.value.basicInfo ?: run {
+            showNeedConnection("Переключение нагрузки")
+            return
+        }
         setMosfets(chargeOn = info.fet.chargeEnabled, dischargeOn = enable)
+    }
+
+    private fun ensureConnected(action: String): Boolean {
+        if (_state.value.connected && client != null) return true
+        showNeedConnection(action)
+        return false
     }
 
     fun resetSession() {
@@ -315,15 +375,45 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     fun setMapDark(value: Boolean) { _state.update { it.copy(mapDark = value) } }
     fun setRouteColorByPower(value: Boolean) { _state.update { it.copy(routeColorByPower = value) } }
     fun selectTrack(track: com.sonic934.jbdbms.trip.SavedTrack?) { _state.update { it.copy(selectedTrack = track) } }
+    fun selectProtection(timestampMs: Long?) { _state.update { it.copy(selectedProtectionTs = timestampMs) } }
+    fun deleteTrack(id: String) {
+        trackStore.delete(id)
+        _state.update {
+            it.copy(
+                tracks = trackStore.all(),
+                selectedTrack = if (it.selectedTrack?.id == id) null else it.selectedTrack,
+                totalDistanceKm = trackStore.totalDistanceKm(),
+                notice = "Трек удалён",
+            )
+        }
+    }
+
+    fun switchSavedDevice(delta: Int): Boolean {
+        val saved = _state.value.savedDevices
+        if (saved.size < 2) return false
+        val current = saved.indexOfFirst { it.address == _state.value.deviceAddress }
+        val idx = if (current < 0) {
+            if (delta >= 0) 0 else saved.lastIndex
+        } else {
+            (current + delta).mod(saved.size)
+        }
+        connectSaved(saved[idx])
+        _state.update { it.copy(notice = "Переключение на ${saved[idx].customName.ifBlank { saved[idx].bleName }}") }
+        return true
+    }
     fun setReportCustomer(value: String) { _state.update { it.copy(reportCustomer = value) } }
     fun setReportNote(value: String) { _state.update { it.copy(reportNote = value) } }
     fun setReportComment(value: String) { _state.update { it.copy(reportComment = value) } }
 
     fun startTrip() {
+        if (!_state.value.demoMode && !gps.hasPermission()) {
+            _state.update { it.copy(error = "Для записи трека нужно разрешение на геолокацию. Разрешите доступ и нажмите «Старт трека» ещё раз.") }
+            return
+        }
         gps.start()
         liveTrack.clear()
         tripStartedAt = System.currentTimeMillis()
-        _state.update { it.copy(trip = it.trip.copy(running = true), trackPoints = 0, driveMode = true) }
+        _state.update { it.copy(trip = it.trip.copy(running = true), trackPoints = 0, driveMode = true, notice = "Запись трека начата") }
         logEvent("trip", "Поездка начата")
     }
 
@@ -345,7 +435,13 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             ahPerKm = if (trip.distanceKm > 0.02) (_state.value.session.dischargedAh / trip.distanceKm) else 0.0,
             points = liveTrack.toList(),
         )
-        if (saved.points.isNotEmpty() || saved.distanceKm > 0.01) trackStore.save(saved)
+        if (saved.points.isNotEmpty() || saved.distanceKm > 0.01) {
+            trackStore.save(saved)
+            _state.update { it.copy(notice = "Трек сохранён: %.2f км".format(saved.distanceKm)) }
+        } else {
+            _state.update { it.copy(notice = "Поездка остановлена. Точек GPS мало — трек не сохранён.") }
+        }
+        gps.stop()
         _state.update {
             it.copy(
                 trip = it.trip.copy(running = false),
@@ -358,7 +454,8 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetTrip() {
         liveTrack.clear()
-        _state.update { it.copy(trip = TripStats(), trackPoints = 0) }
+        gps.stop()
+        _state.update { it.copy(trip = TripStats(), trackPoints = 0, notice = "Поездка сброшена") }
     }
 
     fun exportTrackGpx(track: com.sonic934.jbdbms.trip.SavedTrack): File {
@@ -368,8 +465,24 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startCapacityTest() {
+        if (!ensureConnected("Замер ёмкости")) return
         val soc = _state.value.basicInfo?.rsocPercent ?: 0
-        _state.update { it.copy(capacity = com.sonic934.jbdbms.capacity.CapacityTestState(running = true, startedAtMs = System.currentTimeMillis(), startSoc = soc)) }
+        _state.update {
+            it.copy(
+                capacity = com.sonic934.jbdbms.capacity.CapacityTestState(running = true, startedAtMs = System.currentTimeMillis(), startSoc = soc),
+                notice = "Замер ёмкости запущен. Разряжайте батарею.",
+            )
+        }
+    }
+
+    fun resetCapacityTest() {
+        if (_state.value.capacity.running) stopCapacityTest("сброшено")
+        _state.update {
+            it.copy(
+                capacity = com.sonic934.jbdbms.capacity.CapacityTestState(),
+                notice = "Счётчик замера сброшен",
+            )
+        }
     }
 
     fun stopCapacityTest(reason: String = "остановлено вручную") {
@@ -385,12 +498,18 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             reason = reason,
         )
         capacityStore.add(result)
-        _state.update { it.copy(capacity = cap.copy(running = false), capacityHistory = capacityStore.all()) }
+        _state.update {
+            it.copy(
+                capacity = cap.copy(running = false),
+                capacityHistory = capacityStore.all(),
+                notice = "Замер сохранён: %.3f А·ч, SoH %.1f%%".format(result.dischargedAh, result.sohPercent),
+            )
+        }
     }
 
     fun clearProtections() {
         protectionStore.clear()
-        _state.update { it.copy(protections = emptyList()) }
+        _state.update { it.copy(protections = emptyList(), selectedProtectionTs = null, notice = "Журнал защит очищен") }
     }
 
     fun exportProtections(): String = protectionStore.exportText()
@@ -465,7 +584,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         val preset = EepromPresets.byId(id) ?: return
         val base = _state.value.eepromEdited.ifEmpty { _state.value.eepromOriginal }
         if (base.isEmpty()) {
-            _state.update { it.copy(error = "Сначала прочитайте EEPROM") }
+            _state.update { it.copy(error = "Сначала прочитайте EEPROM или импортируйте JSON") }
             return
         }
         _state.update {
@@ -477,7 +596,14 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveProfile(name: String) {
-        if (name.isBlank()) return
+        if (name.isBlank()) {
+            _state.update { it.copy(error = "Введите имя профиля") }
+            return
+        }
+        if (_state.value.eepromEdited.isEmpty()) {
+            _state.update { it.copy(error = "Сначала прочитайте EEPROM или импортируйте JSON") }
+            return
+        }
         profileStore.save(
             EepromProfile(
                 name = name.trim(),
@@ -522,7 +648,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun writeEepromChanges() {
         viewModelScope.launch {
-            val jbd = client ?: return@launch
+            val jbd = client ?: run {
+                showNeedConnection("Запись EEPROM")
+                return@launch
+            }
             val diff = currentDiff()
             if (diff.isEmpty()) {
                 _state.update { it.copy(eepromMessage = "Изменений нет") }
@@ -608,7 +737,20 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startRecording() { recorder.start(); _state.update { it.copy(recording = true, recordedRows = 0) } }
+    fun startRecording() {
+        if (!ensureConnected("Запись CSV")) return
+        recorder.start()
+        _state.update { it.copy(recording = true, recordedRows = 0, notice = "Запись CSV начата") }
+    }
+
+    fun packetLogText(): String = _state.value.packetLog.joinToString("\n") { entry ->
+        val dir = when (entry.direction) {
+            com.sonic934.jbdbms.protocol.PacketLogEntry.Direction.TX -> "TX"
+            com.sonic934.jbdbms.protocol.PacketLogEntry.Direction.RX -> "RX"
+            com.sonic934.jbdbms.protocol.PacketLogEntry.Direction.INFO -> "INF"
+        }
+        "${entry.timestampMs} $dir ${entry.summary} ${entry.hex}".trim()
+    }
 
     fun stopRecording(): File? {
         recorder.stop()
@@ -639,7 +781,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         return file
     }
 
-    fun clearLog() { _state.update { it.copy(packetLog = emptyList()) } }
+    fun clearLog() { _state.update { it.copy(packetLog = emptyList(), notice = "Журнал пакетов очищен") } }
     fun clearHistory() { historyStore.clear(); _state.update { it.copy(history = emptyList()) } }
 
     fun readUriText(uri: Uri): String =
@@ -660,6 +802,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                         otaBusy = false,
                         availableRelease = release,
                         showUpdateDialog = newer,
+                        appVersion = currentVersionName(),
                         otaMessage = if (newer) "Доступна версия ${release.tag}" else "Установлена актуальная версия",
                     )
                 }
@@ -685,28 +828,64 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(otaProgress = progress) }
                 }
                 if (!ota.canInstallPackages()) {
+                    _state.update {
+                        it.copy(
+                            otaBusy = false,
+                            pendingInstallApk = apk.absolutePath,
+                            showInstallPermissionDialog = false,
+                            showUpdateDialog = false,
+                            otaMessage = "Нужно разрешение на установку из этого источника",
+                            notice = "Разрешите установку из этого источника — после возврата установка продолжится",
+                        )
+                    }
                     getApplication<Application>().startActivity(ota.installPermissionIntent())
-                    _state.update { it.copy(otaBusy = false, otaMessage = "Разрешите установку из этого источника и повторите") }
                     return@launch
                 }
-                getApplication<Application>().startActivity(ota.installIntent(apk))
-                _state.update { it.copy(otaBusy = false, otaMessage = "Откройте установщик Android") }
+                launchInstaller(apk)
             } catch (e: Exception) {
-                _state.update { it.copy(otaBusy = false, error = e.message ?: "Ошибка загрузки обновления") }
+                _state.update { it.copy(otaBusy = false, error = e.message ?: "Ошибка загрузки обновления", otaMessage = e.message ?: "Ошибка загрузки") }
             }
         }
     }
 
     private fun currentVersionName(): String = try {
         val pkg = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-        pkg.versionName ?: "1.1.0"
+        pkg.versionName ?: "2.1.0"
     } catch (_: Exception) {
-        "1.1.0"
+        "2.1.0"
+    }
+
+    private fun launchInstaller(apk: File) {
+        getApplication<Application>().startActivity(ota.installIntent(apk))
+        _state.update {
+            it.copy(
+                otaBusy = false,
+                pendingInstallApk = null,
+                showInstallPermissionDialog = false,
+                showUpdateDialog = false,
+                otaMessage = "Откройте установщик Android",
+                notice = "Установщик обновления открыт",
+            )
+        }
+    }
+
+    private fun resumePendingInstall() {
+        val path = _state.value.pendingInstallApk ?: return
+        if (!ota.canInstallPackages()) return
+        val apk = File(path)
+        if (!apk.exists() || apk.length() <= 0L) {
+            _state.update { it.copy(pendingInstallApk = null, error = "Файл обновления не найден. Скачайте снова.") }
+            return
+        }
+        launchInstaller(apk)
     }
 
     private fun setMosfets(chargeOn: Boolean, dischargeOn: Boolean) {
         viewModelScope.launch {
-            val jbd = client ?: return@launch
+            val jbd = client ?: run {
+                showNeedConnection("Переключение MOSFET")
+                return@launch
+            }
             try {
                 pausePolling()
                 jbd.setMosfet(MosfetMask.fromDesired(chargeOn, dischargeOn))
@@ -743,6 +922,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(connected = true, connecting = false, hardware = hardware, status = "Подключено: $name") }
             logEvent("connect", "Подключено: $name")
             refreshTelemetry()
+            if (_state.value.trip.running) gps.start()
             startPolling()
             if (_state.value.backgroundService) BmsForegroundService.start(getApplication(), liveNotificationText())
         } catch (e: Exception) {
@@ -754,7 +934,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun disconnectInternal(status: String) {
         pollJob?.cancel()
         pollJob = null
-        gps.stop()
+        if (!_state.value.trip.running) gps.stop()
         runCatching { client?.disconnect() }
         client = null
         transport = null
@@ -840,11 +1020,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        val protectionEvent = protectionTracker.onSample(
+        protectionTracker.drainChanged(
             now, info.protections.raw, info.protections.activeRussianLabels(),
             info.packVoltageV, info.currentA, info.rsocPercent, info.temperaturesC, cells.millivolts,
-        )
-        if (protectionEvent != null) protectionStore.upsert(protectionEvent)
+        ).forEach { protectionStore.upsert(it) }
 
         var capacity = _state.value.capacity
         if (capacity.running) {

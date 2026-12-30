@@ -55,4 +55,32 @@ class ProtectionJournalTracker {
         }
         return null
     }
+
+    fun activeSnapshot(): ProtectionSnapshot? = active
+
+    fun drainChanged(
+        nowMs: Long,
+        flagsRaw: Int,
+        labels: List<String>,
+        voltageV: Double,
+        currentA: Double,
+        soc: Int,
+        temperaturesC: List<Double>,
+        cellsMv: List<Int>,
+    ): List<ProtectionSnapshot> {
+        val previousActive = active
+        val event = onSample(nowMs, flagsRaw, labels, voltageV, currentA, soc, temperaturesC, cellsMv)
+        val started = active
+        return buildList {
+            if (event != null) add(event)
+            val startedIsNew = started != null && (
+                previousActive == null ||
+                    previousActive.timestampMs != started.timestampMs ||
+                    previousActive.flagsRaw != started.flagsRaw
+                )
+            val alreadyReturned = event != null && started != null &&
+                event.timestampMs == started.timestampMs && event.flagsRaw == started.flagsRaw
+            if (startedIsNew && !alreadyReturned) add(started!!)
+        }
+    }
 }

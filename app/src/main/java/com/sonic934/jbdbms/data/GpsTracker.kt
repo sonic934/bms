@@ -23,6 +23,7 @@ class GpsTracker(private val context: Context) {
             speedKmh = if (location.hasSpeed()) location.speed * 3.6 else 0.0
         }
         @Deprecated("Deprecated in Java")
+        @Suppress("DEPRECATION")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         override fun onProviderEnabled(provider: String) = Unit
         override fun onProviderDisabled(provider: String) = Unit

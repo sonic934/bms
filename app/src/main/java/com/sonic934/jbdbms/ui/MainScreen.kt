@@ -69,6 +69,11 @@ fun MainScreen(viewModel: BmsViewModel) {
         snackbar.showSnackbar(error)
         viewModel.clearError()
     }
+    LaunchedEffect(state.notice) {
+        val notice = state.notice ?: return@LaunchedEffect
+        snackbar.showSnackbar(notice)
+        viewModel.clearNotice()
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -124,10 +129,10 @@ fun MainScreen(viewModel: BmsViewModel) {
             }
             composable("control/report") { ReportScreen(viewModel, state) { nav.popBackStack() } }
             composable("control/capacity") { CapacityScreen(viewModel, state) { nav.popBackStack() } }
-            composable("control/diag") { com.sonic934.jbdbms.ui.diagnostics.DiagnosticsScreen(viewModel, state) }
+            composable("control/diag") { com.sonic934.jbdbms.ui.diagnostics.DiagnosticsScreen(viewModel, state) { nav.popBackStack() } }
             composable("params") { SettingsScreen(viewModel, state) }
             composable("more") { MoreScreen(viewModel, state) { nav.navigate("more/connect") } }
-            composable("more/connect") { com.sonic934.jbdbms.ui.connect.ConnectScreen(viewModel, state) }
+            composable("more/connect") { com.sonic934.jbdbms.ui.connect.ConnectScreen(viewModel, state) { nav.popBackStack() } }
         }
     }
 
@@ -144,12 +149,12 @@ fun MainScreen(viewModel: BmsViewModel) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.downloadAndInstallUpdate()
-                    viewModel.dismissUpdate()
-                }) { Text("Скачать и установить") }
+                TextButton(
+                    onClick = { viewModel.downloadAndInstallUpdate() },
+                    enabled = !state.otaBusy,
+                ) { Text(if (state.otaBusy) "Скачивание…" else "Скачать и установить") }
             },
-            dismissButton = { TextButton(onClick = viewModel::dismissUpdate) { Text("Позже") } },
+            dismissButton = { TextButton(onClick = viewModel::dismissUpdate, enabled = !state.otaBusy) { Text("Позже") } },
         )
     }
 }

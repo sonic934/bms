@@ -13,7 +13,7 @@ data class TileId(val z: Int, val x: Int, val y: Int) {
 
 object OsmTiles {
     const val TILE_SIZE = 256
-    const val USER_AGENT = "JBD-BMS-Android/2.0 (sonic934/bms)"
+    const val USER_AGENT = "JBD-BMS-Android/2.1 (https://github.com/sonic934/bms; contact=sonic934)"
 
     fun lonToTileX(lon: Double, zoom: Int): Double =
         (lon + 180.0) / 360.0 * (1 shl zoom)
