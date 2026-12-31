@@ -295,12 +295,12 @@ fun Speedometer(
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 48.dp),
+                    modifier = Modifier.padding(horizontal = if (compact) 40.dp else 52.dp),
                 ) {
                     Text(
                         "%.1f".format(speedKmh).replace('.', ','),
                         color = palette.text,
-                        fontSize = if (compact) 44.sp else 52.sp,
+                        fontSize = if (compact) 40.sp else 52.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text("км/ч", color = palette.muted)
@@ -341,15 +341,20 @@ fun BatteryChargeIndicator(soc: Int, remainingRangeKm: Double? = null) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("Заряд батареи", color = palette.muted, fontSize = 12.sp)
-                Text("Заряд $clamped%", color = palette.emerald, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    "Заряд $clamped%",
+                    color = palette.emerald,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    maxLines = 1,
+                )
             }
-            Text(
-                TripUiFormat.rangeLabel(remainingRangeKm),
-                color = palette.muted,
-                fontSize = 12.sp,
-                textAlign = TextAlign.End,
-            )
         }
+        Text(
+            TripUiFormat.rangeLabel(remainingRangeKm),
+            color = palette.muted,
+            fontSize = 12.sp,
+        )
         Box(
             Modifier
                 .fillMaxWidth()
@@ -405,7 +410,7 @@ private fun BatteryGlyph(fill: Float, color: Color, track: Color) {
 fun StatCircle(value: String, label: String, color: Color, onClick: (() -> Unit)? = null) {
     val palette = LocalBmsPalette.current
     val wrapped = BadgeText.wrap(value)
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(104.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(96.dp)) {
         BoxWithConstraints(
             Modifier
                 .size(80.dp)
