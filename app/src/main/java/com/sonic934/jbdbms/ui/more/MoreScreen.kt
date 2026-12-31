@@ -88,6 +88,20 @@ fun MoreScreen(viewModel: BmsViewModel, state: BmsUiState, onConnect: () -> Unit
             Text("Повтор только после того, как событие пропадёт и появится снова. Пока приложение живо и опрашивает плату.", color = palette.muted)
             ToggleRow("Защиты BMS", state.alertConfig.protectionEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(protectionEnabled = it, enabled = true)) }
             ToggleRow("Разброс ячеек", state.alertConfig.deltaEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(deltaEnabled = it, enabled = true)) }
+            ToggleRow("Разброс в покое", state.alertConfig.restDeltaEnabled) { viewModel.setAlertConfig(state.alertConfig.copy(restDeltaEnabled = it, enabled = true)) }
+            Text("Порог ΔV в покое: ${state.alertConfig.restDeltaMvThreshold} мВ", color = palette.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(25 to "25 мВ", 40 to "40 мВ", 60 to "60 мВ").forEach { (mv, label) ->
+                    val selected = state.alertConfig.restDeltaMvThreshold == mv
+                    Text(
+                        label,
+                        color = if (selected) palette.onAmber else palette.text,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) palette.amber else palette.chipOff).clickable {
+                            viewModel.setAlertConfig(state.alertConfig.copy(restDeltaMvThreshold = mv, restDeltaEnabled = true, enabled = true))
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30 to "0,030 В", 50 to "0,050 В", 80 to "0,080 В").forEach { (mv, label) ->
                     val selected = state.alertConfig.deltaMvThreshold == mv

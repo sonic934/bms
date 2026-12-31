@@ -7,7 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.sonic934.jbdbms.alerts.AlertConfig
 import com.sonic934.jbdbms.alerts.AlertEngine
 import com.sonic934.jbdbms.analytics.BatteryMath
+import com.sonic934.jbdbms.analytics.CellDivergenceAnalyzer
+import com.sonic934.jbdbms.analytics.CellDivergenceCsv
 import com.sonic934.jbdbms.analytics.CellSagEstimator
+import com.sonic934.jbdbms.analytics.CellSnapshot
+import com.sonic934.jbdbms.analytics.DemoDivergenceSeed
+import com.sonic934.jbdbms.analytics.DivergenceReport
 import com.sonic934.jbdbms.analytics.CellSessionStats
 import com.sonic934.jbdbms.analytics.ChartBuffer
 import com.sonic934.jbdbms.analytics.ChartSample
@@ -19,7 +24,10 @@ import com.sonic934.jbdbms.ble.GattTransport
 import com.sonic934.jbdbms.ble.JbdClient
 import com.sonic934.jbdbms.ble.ScannedDevice
 import com.sonic934.jbdbms.data.AppPreferences
+import com.sonic934.jbdbms.data.CellSnapshotStore
+import com.sonic934.jbdbms.data.CellTelemetryHub
 import com.sonic934.jbdbms.data.EepromProfile
+import com.sonic934.jbdbms.data.LiveCellTelemetry
 import com.sonic934.jbdbms.data.EepromProfileStore
 import com.sonic934.jbdbms.data.EventHistoryStore
 import com.sonic934.jbdbms.data.GpsTracker
@@ -107,7 +115,7 @@ data class BmsUiState(
     val otaMessage: String = "",
     val availableRelease: GithubRelease? = null,
     val showUpdateDialog: Boolean = false,
-    val appVersion: String = "2.1.2",
+    val appVersion: String = "2.2.0",
     val notice: String? = null,
     val pendingInstallApk: String? = null,
     val showInstallPermissionDialog: Boolean = false,
@@ -131,6 +139,8 @@ data class BmsUiState(
     val selectedCell: Int? = null,
     val showAllNtc: Boolean = false,
     val historyTab: Int = 0,
+    val divergenceSamples: List<CellSnapshot> = emptyList(),
+    val divergenceReport: DivergenceReport = CellDivergenceAnalyzer.analyze(emptyList()),
     val mapDark: Boolean = true,
     val routeColorByPower: Boolean = false,
 )
@@ -149,6 +159,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private val trackStore = com.sonic934.jbdbms.data.TrackStore(application)
     private val protectionStore = com.sonic934.jbdbms.data.ProtectionStore(application)
     private val capacityStore = com.sonic934.jbdbms.data.CapacityStore(application)
+    private val cellSnapshotStore = CellSnapshotStore(application)
     private val protectionTracker = com.sonic934.jbdbms.history.ProtectionJournalTracker()
     private val liveTrack = mutableListOf<com.sonic934.jbdbms.trip.TrackPoint>()
     private var tripStartedAt = 0L
@@ -178,6 +189,8 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             autoConnectLast = prefs.autoConnectLast,
             speedScale = prefs.speedScale,
             appVersion = currentVersionName(),
+            divergenceSamples = emptyList(),
+            divergenceReport = CellDivergenceAnalyzer.analyze(emptyList()),
         ),
     )
     val state: StateFlow<BmsUiState> = _state
@@ -776,6 +789,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 comment = _state.value.reportComment,
                 mac = _state.value.deviceAddress,
             ),
+            divergence = _state.value.divergenceReport,
         )
         _state.update { it.copy(lastPdfPath = file.absolutePath) }
         return file
@@ -850,9 +864,9 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun currentVersionName(): String = try {
         val pkg = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-        pkg.versionName ?: "2.1.2"
+        pkg.versionName ?: "2.2.0"
     } catch (_: Exception) {
-        "2.1.2"
+        "2.2.0"
     }
 
     private fun launchInstaller(apk: File) {
@@ -921,7 +935,9 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             if (!demo) prefs.lastAddress = address
             _state.update { it.copy(connected = true, connecting = false, hardware = hardware, status = "Подключено: $name") }
             logEvent("connect", "Подключено: $name")
+            if (demo) seedDemoDivergenceIfNeeded()
             refreshTelemetry()
+            reloadDivergence()
             if (_state.value.trip.running) gps.start()
             startPolling()
             if (_state.value.backgroundService) BmsForegroundService.start(getApplication(), liveNotificationText())
@@ -977,6 +993,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         val cells = jbd.readCells(info.cellCount)
         recorder.append(info, cells)
         val now = System.currentTimeMillis()
+        recordDivergence(now, info, cells)
         val dt = if (lastSampleMs == 0L) 1.0 else ((now - lastSampleMs) / 1000.0).coerceIn(0.2, 5.0)
         lastSampleMs = now
         val session = _state.value.session.accumulate(info.packVoltageV, info.currentA, info.powerW, cells.deltaMv, dt)
@@ -1076,6 +1093,8 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 savedDevices = deviceStore.all(),
                 history = historyStore.all().reversed(),
                 appVersion = currentVersionName(),
+                divergenceSamples = cellSnapshotStore.load(divergenceKey()),
+                divergenceReport = CellDivergenceAnalyzer.analyze(cellSnapshotStore.load(divergenceKey()), now),
             )
         }
         if (_state.value.backgroundService) BmsForegroundService.update(getApplication(), liveNotificationText())
@@ -1086,6 +1105,56 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         val temp = info.temperaturesC.firstOrNull()?.let { "%.0f°C".format(it) } ?: "—"
         val delta = _state.value.cells?.deltaMv ?: 0
         return "SOC ${info.rsocPercent}%  %.2f В  %+.1f А  $temp  ΔV ${delta} мВ".format(info.packVoltageV, info.currentA)
+    }
+
+    fun exportDivergenceCsv(): String {
+        val mac = divergenceKey()
+        val samples = cellSnapshotStore.load(mac)
+        if (samples.isEmpty()) return ""
+        return CellDivergenceCsv.export(mac, samples)
+    }
+
+    fun clearDivergence() {
+        cellSnapshotStore.clear(divergenceKey())
+        reloadDivergence()
+        _state.update { it.copy(notice = "Журнал расхождения ячеек очищен") }
+    }
+
+    fun openDivergenceHistory() {
+        _state.update { it.copy(historyTab = 3, selectedCell = null) }
+        reloadDivergence()
+    }
+
+    private fun divergenceKey(): String = _state.value.deviceAddress.ifBlank { "unknown" }
+
+    private fun reloadDivergence() {
+        val samples = cellSnapshotStore.load(divergenceKey())
+        _state.update {
+            it.copy(
+                divergenceSamples = samples,
+                divergenceReport = CellDivergenceAnalyzer.analyze(samples),
+            )
+        }
+    }
+
+    private fun seedDemoDivergenceIfNeeded() {
+        val mac = "DEMO:SP14S004"
+        if (cellSnapshotStore.load(mac).size >= 20) return
+        cellSnapshotStore.replace(mac, DemoDivergenceSeed.snapshots(System.currentTimeMillis()))
+    }
+
+    private fun recordDivergence(now: Long, info: BasicInfo, cells: CellVoltages) {
+        val mac = divergenceKey()
+        if (mac == "unknown" || cells.millivolts.isEmpty()) return
+        val snapshot = CellSnapshot(
+            timestampMs = now,
+            currentA = info.currentA,
+            socPercent = info.rsocPercent,
+            temperatureC = info.temperaturesC.firstOrNull() ?: 0.0,
+            cellsMv = cells.millivolts.toIntArray(),
+        )
+        CellTelemetryHub.latest = LiveCellTelemetry(mac, snapshot)
+        cellSnapshotStore.record(mac, snapshot, now)
     }
 
     private fun logEvent(kind: String, message: String) {

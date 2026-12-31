@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,8 +66,8 @@ fun HistoryScreen(viewModel: BmsViewModel, state: BmsUiState) {
     val palette = LocalBmsPalette.current
     Column(Modifier.fillMaxSize().background(palette.background).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("История", color = palette.text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Графики", "Треки", "Защиты").forEachIndexed { index, label ->
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Графики", "Треки", "Защиты", "Ячейки").forEachIndexed { index, label ->
                 val selected = state.historyTab == index
                 Text(
                     label,
@@ -80,7 +81,8 @@ fun HistoryScreen(viewModel: BmsViewModel, state: BmsUiState) {
             when (state.historyTab) {
                 0 -> ChartsPane(viewModel, state)
                 1 -> TracksPane(viewModel, state)
-                else -> ProtectionsPane(viewModel, state)
+                2 -> ProtectionsPane(viewModel, state)
+                else -> CellDivergencePane(viewModel, state)
             }
         }
     }

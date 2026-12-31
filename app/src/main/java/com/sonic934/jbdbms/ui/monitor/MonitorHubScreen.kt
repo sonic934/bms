@@ -50,7 +50,13 @@ import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: () -> Unit, onOpenConnect: () -> Unit) {
+fun MonitorHubScreen(
+    viewModel: BmsViewModel,
+    state: BmsUiState,
+    onOpenHistory: () -> Unit,
+    onOpenConnect: () -> Unit,
+    onOpenDivergence: () -> Unit = {},
+) {
     val palette = LocalBmsPalette.current
     var pendingMos by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     var showNtcSheet by remember { mutableStateOf(false) }
@@ -136,6 +142,7 @@ fun MonitorHubScreen(viewModel: BmsViewModel, state: BmsUiState, onOpenHistory: 
                 val ir = session?.irMilliOhm?.getOrNull(cellIndex)
                 Text(if (ir != null && !ir.isNaN()) "Rвн ≈ %.1f мОм".format(ir) else "Rвн: появится при изменении тока", color = palette.text)
                 if (info?.isBalancing(cellIndex) == true) Text("Идёт балансировка", color = palette.amber)
+                AmberButton("Слежение за расхождением", Modifier.fillMaxWidth(), onOpenDivergence)
             }
         }
     }

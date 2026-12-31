@@ -26,7 +26,10 @@ class DemoBms(
 
     private var tick = 0
     private val cellCount = 13
-    private val cellsMv = IntArray(cellCount) { 3680 + it * 3 }
+    private val cellsMv = IntArray(cellCount) { i ->
+        val base = 3680 + i * 3
+        if (i == 6) base - 28 else base
+    }
     private var residualRaw = 1860
     private var rsoc = 62
     private var btName = "JBD-SP14S004"
@@ -125,7 +128,9 @@ class DemoBms(
     private fun evolve() {
         for (i in cellsMv.indices) {
             val drift = random.nextInt(-2, 3)
-            cellsMv[i] = (cellsMv[i] + drift).coerceIn(3500, 4100)
+            val sag = if (lastCurrentA < -1.0 && i == 6) -4 else 0
+            cellsMv[i] = (cellsMv[i] + drift + sag).coerceIn(3500, 4100)
+            if (i == 6) cellsMv[i] = cellsMv[i].coerceAtMost(cellsMv.filterIndexed { idx, _ -> idx != 6 }.average().toInt() - 18)
         }
         // Имитация балансировки самой высокой ячейки.
         val maxIndex = cellsMv.indices.maxBy { cellsMv[it] }
