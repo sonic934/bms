@@ -64,7 +64,9 @@ class AppPreferences(context: Context) {
             deltaEnabled = prefs.getBoolean("alert_delta_en", true),
             socEnabled = prefs.getBoolean("alert_soc_en", true),
             tempEnabled = prefs.getBoolean("alert_temp_en", true),
+            restDeltaEnabled = prefs.getBoolean("alert_rest_delta_en", true),
             deltaMvThreshold = prefs.getInt("alert_delta", 50),
+            restDeltaMvThreshold = prefs.getInt("alert_rest_delta", 40),
             lowSocPercent = prefs.getInt("alert_soc", 15),
             highTempC = prefs.getFloat("alert_temp", 55f).toDouble(),
         )
@@ -77,7 +79,9 @@ class AppPreferences(context: Context) {
                 .putBoolean("alert_delta_en", value.deltaEnabled)
                 .putBoolean("alert_soc_en", value.socEnabled)
                 .putBoolean("alert_temp_en", value.tempEnabled)
+                .putBoolean("alert_rest_delta_en", value.restDeltaEnabled)
                 .putInt("alert_delta", value.deltaMvThreshold)
+                .putInt("alert_rest_delta", value.restDeltaMvThreshold)
                 .putInt("alert_soc", value.lowSocPercent)
                 .putFloat("alert_temp", value.highTempC.toFloat())
                 .apply()

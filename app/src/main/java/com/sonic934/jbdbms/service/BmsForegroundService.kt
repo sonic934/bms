@@ -9,12 +9,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.sonic934.jbdbms.MainActivity
 import com.sonic934.jbdbms.R
+import com.sonic934.jbdbms.data.CellSnapshotStore
+import com.sonic934.jbdbms.data.CellTelemetryHub
 
 class BmsForegroundService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val recordTick = object : Runnable {
+        override fun run() {
+            persistLatestSnapshot()
+            handler.postDelayed(this, 30_000L)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -26,7 +38,22 @@ class BmsForegroundService : Service() {
         } else {
             startForeground(NOTIF_ID, notification)
         }
+        handler.removeCallbacks(recordTick)
+        handler.post(recordTick)
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(recordTick)
+        persistLatestSnapshot()
+        super.onDestroy()
+    }
+
+    private fun persistLatestSnapshot() {
+        val live = CellTelemetryHub.latest ?: return
+        val age = System.currentTimeMillis() - live.snapshot.timestampMs
+        if (age > 20_000L) return
+        CellSnapshotStore(this).record(live.mac, live.snapshot)
     }
 
     private fun ensureChannel() {

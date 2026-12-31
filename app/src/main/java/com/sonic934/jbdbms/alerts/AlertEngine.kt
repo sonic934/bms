@@ -11,7 +11,9 @@ data class AlertConfig(
     val deltaEnabled: Boolean = true,
     val socEnabled: Boolean = true,
     val tempEnabled: Boolean = true,
+    val restDeltaEnabled: Boolean = true,
     val deltaMvThreshold: Int = 50,
+    val restDeltaMvThreshold: Int = 40,
     val lowSocPercent: Int = 15,
     val highTempC: Double = 55.0,
 )
@@ -25,6 +27,7 @@ data class AlertEvent(
 class AlertEngine {
     private var lastProtectionRaw: Int = 0
     private var lastDeltaAlert = false
+    private var lastRestDeltaAlert = false
     private var lastSocAlert = false
     private var lastTempAlert = false
     private var lastFetMask: Int? = null
@@ -48,6 +51,17 @@ class AlertEngine {
             events += AlertEvent(nowMs, "delta", "Разброс ячеек ${delta} мВ выше порога ${config.deltaMvThreshold} мВ")
         }
         lastDeltaAlert = deltaHigh
+
+        val atRest = kotlin.math.abs(info.currentA) <= 0.40
+        val restDeltaHigh = config.restDeltaEnabled && atRest && delta >= config.restDeltaMvThreshold
+        if (restDeltaHigh && !lastRestDeltaAlert) {
+            events += AlertEvent(
+                nowMs,
+                "rest_delta",
+                "В покое разброс ячеек ${delta} мВ выше порога ${config.restDeltaMvThreshold} мВ",
+            )
+        }
+        lastRestDeltaAlert = restDeltaHigh
 
         val socLow = config.socEnabled && info.rsocPercent <= config.lowSocPercent
         if (socLow && !lastSocAlert) {

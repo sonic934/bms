@@ -115,6 +115,10 @@ fun MainScreen(viewModel: BmsViewModel) {
                         viewModel.setHistoryTab(2)
                         nav.navigate("history")
                     },
+                    onOpenDivergence = {
+                        viewModel.openDivergenceHistory()
+                        nav.navigate("history")
+                    },
                     onOpenConnect = { nav.navigate("more/connect") },
                 )
             }

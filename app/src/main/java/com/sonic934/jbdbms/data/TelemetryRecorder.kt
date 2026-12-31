@@ -39,6 +39,11 @@ class TelemetryRecorder {
             if (info.fet.chargeEnabled) "1" else "0",
             if (info.fet.dischargeEnabled) "1" else "0",
             info.protections.raw.toString(),
+            (cells?.deltaMv ?: 0).toString(),
+            cells?.millivolts?.let { mv ->
+                val avg = if (mv.isEmpty()) 0.0 else mv.average()
+                mv.joinToString(",") { ((it - avg).toInt()).toString() }
+            } ?: "",
             cellPart,
             tempPart,
         ).joinToString(";")
@@ -51,5 +56,5 @@ class TelemetryRecorder {
     fun rowCount(): Int = (rows.size - 1).coerceAtLeast(0)
 
     private fun header(): String =
-        "time;voltage_v;current_a;power_w;soc;remain_ah;nominal_ah;cycles;chg;dsg;protect;cells_mv;temps_c"
+        "time;voltage_v;current_a;power_w;soc;remain_ah;nominal_ah;cycles;chg;dsg;protect;delta_mv;dev_mv;cells_mv;temps_c"
 }

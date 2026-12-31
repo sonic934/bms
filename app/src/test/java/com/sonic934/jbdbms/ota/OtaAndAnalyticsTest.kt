@@ -42,6 +42,18 @@ class OtaAndAnalyticsTest {
     }
 
     @Test
+    fun release220IsNewerThanInstalled212() {
+        assertTrue(AppVersion.parse("v2.2.0") > AppVersion.parse("2.1.2-debug"))
+        assertTrue(AppVersion.parse("2.2.0") > AppVersion.parse("2.1.2"))
+        assertTrue(AppVersion.parse("v2.2.0") > AppVersion.parse("2.1.2"))
+        val latest = GithubRelease("v2.2.0", "JBD BMS v2.2.0", "", AppVersion.parse("v2.2.0"), null)
+        assertTrue(latest.isNewerThan("2.1.2-debug"))
+        assertTrue(latest.isNewerThan("2.1.2"))
+        assertFalse(latest.isNewerThan("2.2.0"))
+        assertEquals(0, AppVersion.parse("2.2.0").compareTo(AppVersion.parse("v2.2.0")))
+    }
+
+    @Test
     fun parseGithubReleaseJson() {
         val json = """
             {
@@ -179,5 +191,35 @@ class OtaAndAnalyticsTest {
         assertTrue(events.any { it.kind == "protection" })
         assertTrue(events.any { it.kind == "delta" })
         assertTrue(events.any { it.kind == "soc" })
+    }
+
+    @Test
+    fun restDeltaAlertRespectsToggleAndCurrent() {
+        val engine = AlertEngine()
+        val info = BasicInfo(
+            packVoltageV = 49.7,
+            currentA = 0.05,
+            residualCapacityAh = 9.0,
+            nominalCapacityAh = 13.0,
+            cycles = 1,
+            productionYear = 2026,
+            productionMonth = 7,
+            productionDay = 20,
+            balanceLow = 0,
+            balanceHigh = 0,
+            protections = ProtectionFlags.parse(0),
+            softwareVersion = "3.2",
+            rsocPercent = 60,
+            fet = FetStatus.parse(0x03),
+            cellCount = 13,
+            temperaturesC = listOf(25.0),
+        )
+        val cells = CellVoltages(List(13) { if (it == 6) 3700 else 3750 })
+        val fired = engine.evaluate(info, cells, AlertConfig(deltaEnabled = false, restDeltaEnabled = true, restDeltaMvThreshold = 40))
+        assertTrue(fired.any { it.kind == "rest_delta" })
+        val muted = AlertEngine().evaluate(info, cells, AlertConfig(enabled = true, restDeltaEnabled = false, deltaEnabled = false))
+        assertTrue(muted.none { it.kind == "rest_delta" })
+        val underLoad = AlertEngine().evaluate(info.copy(currentA = -8.0), cells, AlertConfig(deltaEnabled = false, restDeltaEnabled = true, restDeltaMvThreshold = 40))
+        assertTrue(underLoad.none { it.kind == "rest_delta" })
     }
 }

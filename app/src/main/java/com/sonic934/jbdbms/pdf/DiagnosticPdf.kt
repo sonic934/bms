@@ -2,6 +2,8 @@ package com.sonic934.jbdbms.pdf
 
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import com.sonic934.jbdbms.analytics.CellDivergenceMath
+import com.sonic934.jbdbms.analytics.DivergenceReport
 import com.sonic934.jbdbms.protocol.BasicInfo
 import com.sonic934.jbdbms.protocol.CellVoltages
 import com.sonic934.jbdbms.protocol.EepromCatalog
@@ -28,6 +30,7 @@ object DiagnosticPdf {
         btName: String,
         barcode: String,
         meta: ReportMeta = ReportMeta(),
+        divergence: DivergenceReport? = null,
     ) {
         val doc = PdfDocument()
         var pageNumber = 1
@@ -70,6 +73,20 @@ object DiagnosticPdf {
             cells.millivolts.forEachIndexed { i, mv ->
                 val bar = "█".repeat(((mv - 2500).coerceAtLeast(0) / 40).coerceAtMost(30))
                 line("  ${i + 1}: %.3f В  $bar".format(mv / 1000.0))
+            }
+        }
+        if (divergence != null && divergence.sampleCount > 0) {
+            y += 6f
+            line("Расхождение ячеек", title)
+            line("Снимков: ${divergence.sampleCount}  покой: ${divergence.restCount}  нагрузка: ${divergence.loadCount}")
+            line("ΔV сейчас: ${divergence.latestDeltaMv} мВ   ΔV в покое: ${divergence.restDeltaMv ?: "—"}")
+            divergence.worstCellIndex?.let { line("Сильнее всего уходит группа ${it + 1}") }
+            divergence.ranks.take(5).forEach { rank ->
+                val rest = if (rank.restDeviationMv.isNaN()) "—" else "${CellDivergenceMath.formatMv(rank.restDeviationMv)} мВ"
+                line("  Группа ${rank.index + 1}: покой $rest, саморазряд %.1f мВ/сут, ${rank.primaryIssue}".format(rank.selfDischargeMvPerDay))
+            }
+            divergence.hints.take(4).forEach { hint ->
+                hint.textRu.chunked(78).forEach { line(it) }
             }
         }
         y += 6f
