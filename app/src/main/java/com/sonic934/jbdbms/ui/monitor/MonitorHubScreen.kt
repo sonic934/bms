@@ -47,6 +47,7 @@ import com.sonic934.jbdbms.ui.components.Speedometer
 import com.sonic934.jbdbms.ui.components.StatCircle
 import com.sonic934.jbdbms.ui.components.cellFill
 import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
+import com.sonic934.jbdbms.ui.trip.TripUiFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -207,7 +208,7 @@ private fun MonitorPane(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         val temp = info.temperaturesC.firstOrNull()
         StatCircle(temp?.let { "%.1f".format(it).replace('.', ',') } ?: "—", "Температура (°C)", palette.blue, onShowNtc)
-        StatCircle(if (info.currentA < -0.05) state.timeToEmpty else if (info.currentA > 0.05) state.timeToFull else "—", "Времени осталось", palette.orange)
+        StatCircle(if (info.currentA < -0.05) state.timeToEmpty else if (info.currentA > 0.05) state.timeToFull else "—", "Осталось времени", palette.orange)
         StatCircle("%.1f".format(info.packVoltageV).replace('.', ','), "Общее напряжение (В)", palette.emerald)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -300,7 +301,13 @@ private fun MonitorPane(
 private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocation: (String) -> Unit) {
     val palette = LocalBmsPalette.current
     val info = state.basicInfo
-    Speedometer(state.speedKmh, state.speedScale, info?.rsocPercent ?: 0, viewModel::cycleSpeedScale)
+    Speedometer(
+        speedKmh = state.speedKmh,
+        scale = state.speedScale,
+        soc = info?.rsocPercent ?: 0,
+        onCycleScale = viewModel::cycleSpeedScale,
+        remainingRangeKm = state.trip.remainingRangeKm(state.remainingWh),
+    )
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -330,8 +337,11 @@ private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocatio
             val range = state.trip.remainingRangeKm(state.remainingWh)
             val eta = if (range != null && state.trip.avgSpeedKmh > 1) range / state.trip.avgSpeedKmh else null
             Text("Оценка времени: ${eta?.let { "%.1f ч".format(it).replace('.', ',') } ?: "—"}", color = palette.text)
-            val ahKm = if (state.trip.distanceKm > 0.02) state.session.dischargedAh / state.trip.distanceKm else 0.0
-            Text("Оценка: %.3f А·ч/км · %.1f Вт·ч/км при %.0f км/ч".format(ahKm, state.trip.whPerKm, state.speedKmh).replace('.', ','), color = palette.muted, fontSize = 12.sp)
+            Text(
+                TripUiFormat.consumptionLine(state.trip, state.session.dischargedAh, state.speedKmh),
+                color = palette.muted,
+                fontSize = 12.sp,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AmberButton(if (state.trip.running) "Стоп · сохранить" else "Старт трека", Modifier.weight(1f)) {
                     if (state.trip.running) {

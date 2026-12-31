@@ -1,5 +1,7 @@
 package com.sonic934.jbdbms.ui.components
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -7,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,11 +37,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonic934.jbdbms.ui.theme.LocalBmsPalette
+import com.sonic934.jbdbms.ui.trip.TripUiFormat
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
 @Composable
@@ -206,107 +216,225 @@ fun CurrentDial(currentA: Double, soc: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Speedometer(speedKmh: Double, scale: Int, soc: Int, onCycleScale: () -> Unit, modifier: Modifier = Modifier) {
+fun Speedometer(
+    speedKmh: Double,
+    scale: Int,
+    soc: Int,
+    onCycleScale: () -> Unit,
+    modifier: Modifier = Modifier,
+    remainingRangeKm: Double? = null,
+) {
     val palette = LocalBmsPalette.current
-    val fraction = (speedKmh / scale).toFloat().coerceIn(0f, 1f)
+    val fraction = (speedKmh / scale.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
     val animated by animateFloatAsState(fraction, label = "spd")
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 14.dp.toPx()
-                drawArc(
-                    palette.dialTrack,
-                    150f,
-                    240f,
-                    false,
-                    style = Stroke(stroke, cap = StrokeCap.Round),
-                    topLeft = Offset(20.dp.toPx(), 20.dp.toPx()),
-                    size = Size(size.width - 40.dp.toPx(), size.height - 40.dp.toPx()),
-                )
-                drawArc(
-                    palette.amber,
-                    150f,
-                    240f * animated,
-                    false,
-                    style = Stroke(stroke, cap = StrokeCap.Round),
-                    topLeft = Offset(20.dp.toPx(), 20.dp.toPx()),
-                    size = Size(size.width - 40.dp.toPx(), size.height - 40.dp.toPx()),
-                )
-                val labels = listOf(0, scale / 4, scale / 2, scale * 3 / 4, scale)
-                labels.forEachIndexed { index, _ ->
-                    val angle = Math.toRadians((150 + 240.0 * index / 4.0))
-                    val r = size.minDimension / 2 - 8.dp.toPx()
-                    val x = size.width / 2 + r * cos(angle).toFloat()
-                    val y = size.height / 2 + r * sin(angle).toFloat()
-                    drawCircle(palette.dialTick.copy(alpha = 0.7f), 3f, Offset(x, y))
+    val labels = SpeedometerGeometry.labels(scale)
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val gaugeSize = maxWidth.coerceAtMost(300.dp)
+        val compact = gaugeSize < 250.dp
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(gaugeSize), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = (if (compact) 12.dp else 14.dp).toPx()
+                    val inset = 18.dp.toPx()
+                    val arcTopLeft = Offset(inset, inset)
+                    val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                    drawArc(
+                        palette.dialTrack,
+                        SpeedometerGeometry.START_ANGLE_DEG,
+                        SpeedometerGeometry.SWEEP_DEG,
+                        false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        palette.amber,
+                        SpeedometerGeometry.START_ANGLE_DEG,
+                        SpeedometerGeometry.SWEEP_DEG * animated,
+                        false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Round),
+                    )
+
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val arcRadius = min(arcSize.width, arcSize.height) / 2f
+                    val tickOuter = arcRadius - stroke / 2f - 3.dp.toPx()
+                    val majorInner = tickOuter - 11.dp.toPx()
+                    val minorInner = tickOuter - 6.dp.toPx()
+                    val minorCount = 20
+                    for (i in 0..minorCount) {
+                        val major = i % 5 == 0
+                        val angle = SpeedometerGeometry.START_ANGLE_DEG + SpeedometerGeometry.SWEEP_DEG * i / minorCount.toFloat()
+                        val inner = if (major) majorInner else minorInner
+                        val (x1, y1) = SpeedometerGeometry.polar(cx, cy, inner, angle)
+                        val (x2, y2) = SpeedometerGeometry.polar(cx, cy, tickOuter, angle)
+                        drawLine(
+                            palette.dialTick.copy(alpha = if (major) 0.85f else 0.35f),
+                            Offset(x1, y1),
+                            Offset(x2, y2),
+                            strokeWidth = if (major) 3.2f else 1.6f,
+                        )
+                    }
+
+                    val labelRadius = majorInner - (if (compact) 13.dp else 15.dp).toPx()
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.text.copy(alpha = 0.88f).toArgb()
+                        textAlign = Paint.Align.CENTER
+                        textSize = (if (compact) 11.sp else 12.sp).toPx()
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                    val metrics = paint.fontMetrics
+                    labels.forEachIndexed { index, value ->
+                        val angle = SpeedometerGeometry.angleDeg(index)
+                        val (x, y) = SpeedometerGeometry.polar(cx, cy, labelRadius, angle)
+                        val textY = y - (metrics.ascent + metrics.descent) / 2f
+                        drawContext.canvas.nativeCanvas.drawText("$value", x, textY, paint)
+                    }
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 48.dp),
+                ) {
+                    Text(
+                        "%.1f".format(speedKmh).replace('.', ','),
+                        color = palette.text,
+                        fontSize = if (compact) 44.sp else 52.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("км/ч", color = palette.muted)
+                    Text(
+                        "GPS · шкала $scale",
+                        color = palette.amber,
+                        modifier = Modifier.clickable(onClick = onCycleScale).padding(top = 4.dp),
+                        fontSize = 12.sp,
+                    )
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("%.1f".format(speedKmh).replace('.', ','), color = palette.text, fontSize = 52.sp, fontWeight = FontWeight.Bold)
-                Text("км/ч", color = palette.muted)
-                Text(
-                    "GPS · шкала $scale",
-                    color = palette.amber,
-                    modifier = Modifier.clickable(onClick = onCycleScale).padding(top = 4.dp),
-                    fontSize = 12.sp,
-                )
-            }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("0", color = palette.muted, fontSize = 11.sp)
-                Text("${scale / 4}", color = palette.muted, fontSize = 11.sp)
-                Text("${scale / 2}", color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text("${scale * 3 / 4}", color = palette.muted, fontSize = 11.sp)
-                Text("$scale", color = palette.muted, fontSize = 11.sp)
-            }
+            BatteryChargeIndicator(soc = soc, remainingRangeKm = remainingRangeKm)
         }
-        SocArc(soc)
     }
 }
 
 @Composable
-fun SocArc(soc: Int) {
+fun SocArc(soc: Int, remainingRangeKm: Double? = null) {
+    BatteryChargeIndicator(soc = soc, remainingRangeKm = remainingRangeKm)
+}
+
+@Composable
+fun BatteryChargeIndicator(soc: Int, remainingRangeKm: Double? = null) {
     val palette = LocalBmsPalette.current
-    val animated by animateFloatAsState(soc / 100f, label = "soc2")
-    Box(Modifier.fillMaxWidth().height(70.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawArc(
-                palette.dialTrack,
-                150f,
-                240f,
-                false,
-                style = Stroke(8.dp.toPx(), cap = StrokeCap.Round),
-                topLeft = Offset(40.dp.toPx(), 4.dp.toPx()),
-                size = Size(size.width - 80.dp.toPx(), size.height + 20.dp.toPx()),
-            )
-            drawArc(
-                palette.emerald,
-                150f,
-                240f * animated,
-                false,
-                style = Stroke(8.dp.toPx(), cap = StrokeCap.Round),
-                topLeft = Offset(40.dp.toPx(), 4.dp.toPx()),
-                size = Size(size.width - 80.dp.toPx(), size.height + 20.dp.toPx()),
+    val clamped = soc.coerceIn(0, 100)
+    val animated by animateFloatAsState(clamped / 100f, label = "soc2")
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.glass)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BatteryGlyph(fill = animated, color = palette.emerald, track = palette.dialTrack)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Заряд батареи", color = palette.muted, fontSize = 12.sp)
+                Text("Заряд $clamped%", color = palette.emerald, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Text(
+                TripUiFormat.rangeLabel(remainingRangeKm),
+                color = palette.muted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.End,
             )
         }
-        Text("$soc%", color = palette.emerald, fontWeight = FontWeight.Bold)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(palette.dialTrack),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(animated.coerceIn(0.02f, 1f))
+                    .background(palette.emerald),
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("0%", color = palette.faint, fontSize = 11.sp)
+            Text("100%", color = palette.faint, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun BatteryGlyph(fill: Float, color: Color, track: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(28.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(track)
+                .padding(2.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(fill.coerceIn(0.08f, 1f))
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color),
+            )
+        }
+        Box(
+            Modifier
+                .padding(start = 1.dp)
+                .width(3.dp)
+                .height(8.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(color),
+        )
     }
 }
 
 @Composable
 fun StatCircle(value: String, label: String, color: Color, onClick: (() -> Unit)? = null) {
     val palette = LocalBmsPalette.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(96.dp)) {
-        Box(
+    val wrapped = BadgeText.wrap(value)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(104.dp)) {
+        BoxWithConstraints(
             Modifier
-                .size(72.dp)
+                .size(80.dp)
                 .clip(CircleShape)
                 .background(color)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            val font = BadgeText.fontSp(wrapped, maxWidth.value)
+            Text(
+                wrapped,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = font.sp,
+                lineHeight = (font + 2f).sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.padding(horizontal = 8.dp).widthIn(max = 68.dp),
+            )
         }
-        Text(label, color = palette.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp), maxLines = 2)
+        Text(
+            label,
+            color = palette.muted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 4.dp),
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

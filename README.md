@@ -2,7 +2,7 @@
 
 Нативное Android-приложение (Kotlin + Jetpack Compose, Material 3) для плат **JIABAIDA SP14S004 / SP14S004P14S30A** через UART–BLE модуль Xiaoxiang / JBD.
 
-Проверено на живой батарее `SP14S004P14S30A`, ПО 3.2, 13S, 13.00 А·ч. Версия приложения 2.2.0.
+Проверено на живой батарее `SP14S004P14S30A`, ПО 3.2, 13S, 13.00 А·ч. Версия приложения 2.2.1.
 
 ## Возможности
 
@@ -24,7 +24,7 @@
 ## OTA
 
 Приложение читает `https://api.github.com/repos/sonic934/bms/releases/latest`.
-Установленная `2.1.2-debug` видит тег `v2.2.0` как обновление. Релизный APK сохраняет applicationId `com.sonic934.jbdbms.debug` и ту же подпись, версия в приложении — `2.2.0`.
+Установленная `2.2.0` видит тег `v2.2.1` как обновление. Релизный APK сохраняет applicationId `com.sonic934.jbdbms.debug` и ту же подпись, версия в приложении — `2.2.1`.
 Скачивание APK само проходит редиректы GitHub → `objects.githubusercontent.com` и не передаёт Authorization на CDN.
 Если репозиторий закрытый, укажите GitHub Personal Access Token в разделе «Ещё».
 
