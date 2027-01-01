@@ -32,9 +32,15 @@ class BmsForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: LiveNotificationState.text
+        val wantsLocation = intent?.getBooleanExtra(EXTRA_LOCATION, LiveNotificationState.location)
+            ?: LiveNotificationState.location
         val notification = buildNotification(text)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (Build.VERSION.SDK_INT >= 29) {
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (wantsLocation) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            startForeground(NOTIF_ID, notification, type)
         } else {
             startForeground(NOTIF_ID, notification)
         }
@@ -89,10 +95,14 @@ class BmsForegroundService : Service() {
         const val ALERT_CHANNEL = "bms_alerts"
         const val NOTIF_ID = 42
         const val EXTRA_TEXT = "text"
+        const val EXTRA_LOCATION = "location"
 
-        fun start(context: Context, text: String) {
+        fun start(context: Context, text: String, location: Boolean = false) {
             LiveNotificationState.text = text
-            val intent = Intent(context, BmsForegroundService::class.java).putExtra(EXTRA_TEXT, text)
+            LiveNotificationState.location = location
+            val intent = Intent(context, BmsForegroundService::class.java)
+                .putExtra(EXTRA_TEXT, text)
+                .putExtra(EXTRA_LOCATION, location)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -145,4 +155,7 @@ class BmsForegroundService : Service() {
 object LiveNotificationState {
     @Volatile
     var text: String = "Нет соединения"
+
+    @Volatile
+    var location: Boolean = false
 }

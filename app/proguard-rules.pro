@@ -9,6 +9,10 @@
 -keep class com.sonic934.jbdbms.service.BmsForegroundService { *; }
 -keep class com.sonic934.jbdbms.ble.** { *; }
 -keep class com.sonic934.jbdbms.protocol.** { *; }
+-keep class com.sonic934.jbdbms.data.GpsTracker { *; }
+-keep class com.sonic934.jbdbms.data.GpsTracker$* { *; }
+-keep class * implements android.location.LocationListener { *; }
+-keep class * extends android.location.GnssStatus$Callback { *; }
 
 -keep class org.json.** { *; }
 -dontwarn org.json.**
