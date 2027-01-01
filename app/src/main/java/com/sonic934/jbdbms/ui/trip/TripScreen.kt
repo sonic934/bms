@@ -27,7 +27,9 @@ import com.sonic934.jbdbms.ui.BmsViewModel
 
 @Composable
 fun TripScreen(viewModel: BmsViewModel, state: BmsUiState) {
-    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.refreshPermissions()
+    }
     val trip = state.trip
     val range = trip.remainingRangeKm(state.remainingWh)
     Column(
@@ -38,7 +40,12 @@ fun TripScreen(viewModel: BmsViewModel, state: BmsUiState) {
         Text(if (state.demoMode) "Демо: скорость имитируется без GPS." else "GPS используется только для скорости и пробега.")
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("%.1f км/ч".format(state.speedKmh), fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (state.demoMode || state.gpsStatus.hasFix) "%.1f км/ч".format(state.speedKmh) else "— км/ч",
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (!state.demoMode) Text(state.gpsStatus.messageRu.ifBlank { "Поиск GPS…" })
                 Text("Пробег %.2f км".format(trip.distanceKm), fontSize = 22.sp)
                 Text("Средняя %.1f км/ч   макс %.1f км/ч".format(trip.avgSpeedKmh, trip.maxSpeedKmh))
                 Text("Расход %.1f Вт·ч/км".format(trip.whPerKm))

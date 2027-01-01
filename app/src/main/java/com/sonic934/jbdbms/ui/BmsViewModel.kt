@@ -52,6 +52,7 @@ import com.sonic934.jbdbms.protocol.JbdTransport
 import com.sonic934.jbdbms.protocol.MosfetMask
 import com.sonic934.jbdbms.protocol.PacketLogEntry
 import com.sonic934.jbdbms.service.BmsForegroundService
+import com.sonic934.jbdbms.trip.GpsDriveStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,7 @@ data class BmsUiState(
     val cellSession: CellSessionStats? = null,
     val trip: TripStats = TripStats(),
     val speedKmh: Double = 0.0,
+    val gpsStatus: GpsDriveStatus = GpsDriveStatus.idle(),
     val remainingWh: Double = 0.0,
     val timeToEmpty: String = "—",
     val timeToFull: String = "—",
@@ -115,7 +117,7 @@ data class BmsUiState(
     val otaMessage: String = "",
     val availableRelease: GithubRelease? = null,
     val showUpdateDialog: Boolean = false,
-    val appVersion: String = "2.2.1",
+    val appVersion: String = "2.2.2",
     val notice: String? = null,
     val pendingInstallApk: String? = null,
     val showInstallPermissionDialog: Boolean = false,
@@ -211,6 +213,16 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch { scanner.devices.collect { list -> _state.update { it.copy(devices = list) } } }
         viewModelScope.launch { scanner.scanning.collect { scanning -> _state.update { it.copy(scanning = scanning) } } }
+        gps.onUpdate = { tracker ->
+            if (!_state.value.demoMode) {
+                _state.update {
+                    it.copy(
+                        speedKmh = if (tracker.status.hasFix) tracker.speedKmh else 0.0,
+                        gpsStatus = tracker.status,
+                    )
+                }
+            }
+        }
         if (prefs.autoCheckUpdates) checkUpdates(manual = false)
         maybeAutoConnect()
     }
@@ -225,6 +237,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         }
         maybeAutoConnect()
         resumePendingInstall()
+        syncGps()
     }
 
     fun onResumeFromInstaller() {
@@ -264,8 +277,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         prefs.backgroundService = enabled
         _state.update { it.copy(backgroundService = enabled) }
         val app = getApplication<Application>()
-        if (enabled && _state.value.connected) BmsForegroundService.start(app, liveNotificationText())
-        if (!enabled) BmsForegroundService.stop(app)
+        if (enabled && _state.value.connected) {
+            BmsForegroundService.start(app, liveNotificationText(), location = _state.value.trip.running)
+        }
+        if (!enabled && !_state.value.trip.running) BmsForegroundService.stop(app)
     }
 
     fun startScan() {
@@ -374,7 +389,10 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         logEvent("session", "Счётчик сессии сброшен")
     }
 
-    fun setDriveMode(enabled: Boolean) { _state.update { it.copy(driveMode = enabled) } }
+    fun setDriveMode(enabled: Boolean) {
+        _state.update { it.copy(driveMode = enabled) }
+        syncGps()
+    }
     fun cycleSpeedScale() {
         val next = when (_state.value.speedScale) { 60 -> 120; 120 -> 180; else -> 60 }
         prefs.speedScale = next
@@ -421,12 +439,16 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     fun startTrip() {
         if (!_state.value.demoMode && !gps.hasPermission()) {
             _state.update { it.copy(error = "Для записи трека нужно разрешение на геолокацию. Разрешите доступ и нажмите «Старт трека» ещё раз.") }
+            syncGps()
             return
         }
-        gps.start()
         liveTrack.clear()
         tripStartedAt = System.currentTimeMillis()
         _state.update { it.copy(trip = it.trip.copy(running = true), trackPoints = 0, driveMode = true, notice = "Запись трека начата") }
+        syncGps()
+        if (!_state.value.demoMode) {
+            BmsForegroundService.start(getApplication(), liveNotificationText(), location = true)
+        }
         logEvent("trip", "Поездка начата")
     }
 
@@ -454,7 +476,6 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _state.update { it.copy(notice = "Поездка остановлена. Точек GPS мало — трек не сохранён.") }
         }
-        gps.stop()
         _state.update {
             it.copy(
                 trip = it.trip.copy(running = false),
@@ -462,13 +483,16 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 totalDistanceKm = trackStore.totalDistanceKm(),
             )
         }
+        syncGps()
+        syncForegroundService()
         logEvent("trip", "Трек сохранён: %.2f км".format(saved.distanceKm))
     }
 
     fun resetTrip() {
         liveTrack.clear()
-        gps.stop()
         _state.update { it.copy(trip = TripStats(), trackPoints = 0, notice = "Поездка сброшена") }
+        syncGps()
+        syncForegroundService()
     }
 
     fun exportTrackGpx(track: com.sonic934.jbdbms.trip.SavedTrack): File {
@@ -864,9 +888,9 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun currentVersionName(): String = try {
         val pkg = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-        pkg.versionName ?: "2.2.1"
+        pkg.versionName ?: "2.2.2"
     } catch (_: Exception) {
-        "2.2.1"
+        "2.2.2"
     }
 
     private fun launchInstaller(apk: File) {
@@ -938,9 +962,9 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
             if (demo) seedDemoDivergenceIfNeeded()
             refreshTelemetry()
             reloadDivergence()
-            if (_state.value.trip.running) gps.start()
+            syncGps()
             startPolling()
-            if (_state.value.backgroundService) BmsForegroundService.start(getApplication(), liveNotificationText())
+            syncForegroundService()
         } catch (e: Exception) {
             runCatching { jbd.disconnect() }
             _state.update { it.copy(connected = false, connecting = false, error = e.message ?: "Ошибка подключения", status = "Ошибка подключения") }
@@ -950,11 +974,16 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun disconnectInternal(status: String) {
         pollJob?.cancel()
         pollJob = null
-        if (!_state.value.trip.running) gps.stop()
         runCatching { client?.disconnect() }
         client = null
         transport = null
-        BmsForegroundService.stop(getApplication())
+        if (!_state.value.trip.running) {
+            gps.stop()
+            BmsForegroundService.stop(getApplication())
+        } else {
+            syncGps()
+            syncForegroundService()
+        }
         _state.update {
             it.copy(
                 connected = false,
@@ -1007,8 +1036,12 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
         val remainingWh = BatteryMath.remainingWh(info.residualCapacityAh, info.packVoltageV)
         val demo = demoTransport
         val rawSpeed = if (demo != null) demo.simulator.demoSpeedKmh else gps.speedKmh
-        filteredSpeed = com.sonic934.jbdbms.trip.GpsJitterFilter.filteredSpeed(rawSpeed, filteredSpeed)
-        val speed = filteredSpeed
+        val speed = if (demo != null) {
+            filteredSpeed = com.sonic934.jbdbms.trip.GpsJitterFilter.filteredSpeed(rawSpeed, filteredSpeed)
+            filteredSpeed
+        } else {
+            rawSpeed
+        }
         var trip = _state.value.trip
         if (trip.running) {
             trip = if (demo != null) {
@@ -1083,6 +1116,7 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 cellSession = cellSession,
                 trip = trip,
                 speedKmh = speed,
+                gpsStatus = if (demo != null) GpsDriveStatus.idle() else gps.status,
                 trackPoints = liveTrack.size,
                 protections = protectionStore.all(),
                 capacity = capacity,
@@ -1097,7 +1131,40 @@ class BmsViewModel(application: Application) : AndroidViewModel(application) {
                 divergenceReport = CellDivergenceAnalyzer.analyze(cellSnapshotStore.load(divergenceKey()), now),
             )
         }
-        if (_state.value.backgroundService) BmsForegroundService.update(getApplication(), liveNotificationText())
+        if (_state.value.backgroundService || _state.value.trip.running) {
+            BmsForegroundService.update(getApplication(), liveNotificationText())
+        }
+    }
+
+    fun syncGps() {
+        val snapshot = _state.value
+        val needLive = !snapshot.demoMode && snapshot.connected && snapshot.driveMode
+        val needTrack = !snapshot.demoMode && snapshot.trip.running
+        if (needLive || needTrack) {
+            gps.start()
+        } else {
+            gps.stop()
+            if (!snapshot.demoMode) {
+                _state.update { it.copy(speedKmh = 0.0, gpsStatus = GpsDriveStatus.idle()) }
+            }
+        }
+    }
+
+    private fun syncForegroundService() {
+        val app = getApplication<Application>()
+        val snapshot = _state.value
+        when {
+            snapshot.trip.running && !snapshot.demoMode ->
+                BmsForegroundService.start(app, liveNotificationText(), location = true)
+            snapshot.backgroundService && snapshot.connected ->
+                BmsForegroundService.start(app, liveNotificationText(), location = false)
+            else -> BmsForegroundService.stop(app)
+        }
+    }
+
+    override fun onCleared() {
+        gps.stop()
+        super.onCleared()
     }
 
     private fun liveNotificationText(): String {

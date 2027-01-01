@@ -223,6 +223,8 @@ fun Speedometer(
     onCycleScale: () -> Unit,
     modifier: Modifier = Modifier,
     remainingRangeKm: Double? = null,
+    hasFix: Boolean = true,
+    sourceLabel: String? = null,
 ) {
     val palette = LocalBmsPalette.current
     val fraction = (speedKmh / scale.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
@@ -298,14 +300,14 @@ fun Speedometer(
                     modifier = Modifier.padding(horizontal = if (compact) 40.dp else 52.dp),
                 ) {
                     Text(
-                        "%.1f".format(speedKmh).replace('.', ','),
+                        if (hasFix) "%.1f".format(speedKmh).replace('.', ',') else "—",
                         color = palette.text,
                         fontSize = if (compact) 40.sp else 52.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text("км/ч", color = palette.muted)
                     Text(
-                        "GPS · шкала $scale",
+                        sourceLabel ?: "GPS · шкала $scale",
                         color = palette.amber,
                         modifier = Modifier.clickable(onClick = onCycleScale).padding(top = 4.dp),
                         fontSize = 12.sp,

@@ -70,4 +70,12 @@ class DrivingUiFixTest {
         assertTrue(latest.isNewerThan("2.2.0"))
         assertFalse(latest.isNewerThan("2.2.1"))
     }
+
+    @Test
+    fun release222IsNewerThanInstalled221() {
+        assertTrue(AppVersion.parse("v2.2.2") > AppVersion.parse("2.2.1"))
+        val latest = GithubRelease("v2.2.2", "JBD BMS v2.2.2", "", AppVersion.parse("v2.2.2"), null)
+        assertTrue(latest.isNewerThan("2.2.1"))
+        assertFalse(latest.isNewerThan("2.2.2"))
+    }
 }

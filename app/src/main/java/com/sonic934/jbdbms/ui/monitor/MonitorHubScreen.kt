@@ -1,6 +1,10 @@
 package com.sonic934.jbdbms.ui.monitor
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.sonic934.jbdbms.protocol.ProtectionSummary
 import com.sonic934.jbdbms.ui.BmsUiState
 import com.sonic934.jbdbms.ui.BmsViewModel
@@ -61,8 +68,14 @@ fun MonitorHubScreen(
     val palette = LocalBmsPalette.current
     var pendingMos by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     var showNtcSheet by remember { mutableStateOf(false) }
-    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) viewModel.startTrip()
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        viewModel.refreshPermissions()
+        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (!fine) viewModel.showNotice("Для скорости нужна точная геолокация")
+    }
+    val trackLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        viewModel.refreshPermissions()
+        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) viewModel.startTrip()
         else viewModel.showNeedConnection("Геолокация отклонена, запись трека")
     }
     Box(Modifier.fillMaxSize().background(palette.oceanBrush)) {
@@ -85,7 +98,26 @@ fun MonitorHubScreen(
                     }
                 }
             } else if (state.driveMode) {
-                DrivePane(viewModel, state, locationLauncher::launch)
+                DrivePane(
+                    viewModel = viewModel,
+                    state = state,
+                    requestLocation = {
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                    },
+                    requestTrackLocation = {
+                        trackLocationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                    },
+                )
             } else {
                 MonitorPane(viewModel, state, onOpenHistory, onShowNtc = { showNtcSheet = true }) { pendingMos = it }
             }
@@ -298,15 +330,33 @@ private fun MonitorPane(
 }
 
 @Composable
-private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocation: (String) -> Unit) {
+private fun DrivePane(
+    viewModel: BmsViewModel,
+    state: BmsUiState,
+    requestLocation: () -> Unit,
+    requestTrackLocation: () -> Unit,
+) {
     val palette = LocalBmsPalette.current
     val info = state.basicInfo
+    val context = LocalContext.current
+    val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(state.connected, state.demoMode, state.driveMode, fineGranted) {
+        if (state.connected && !state.demoMode && state.driveMode) {
+            if (!fineGranted) requestLocation()
+            else viewModel.syncGps()
+        }
+    }
+    val gps = state.gpsStatus
+    val hasFix = state.demoMode || gps.hasFix
     Speedometer(
         speedKmh = state.speedKmh,
         scale = state.speedScale,
         soc = info?.rsocPercent ?: 0,
         onCycleScale = viewModel::cycleSpeedScale,
         remainingRangeKm = state.trip.remainingRangeKm(state.remainingWh),
+        hasFix = hasFix,
+        sourceLabel = if (state.demoMode) "Демо · шкала ${state.speedScale}" else "${gps.messageRu.ifBlank { "GPS" }} · шкала ${state.speedScale}",
     )
     GlassCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,7 +367,26 @@ private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocatio
                     color = if (state.trip.running) palette.amber else palette.faint,
                 )
             }
-            Text(if (state.demoMode) "Демо · шкала ${state.speedScale}" else "GPS", color = palette.muted)
+            if (state.demoMode) {
+                Text("Демо · шкала ${state.speedScale}", color = palette.muted)
+            } else {
+                Text(gps.messageRu.ifBlank { "Поиск GPS…" }, color = palette.muted)
+                if (gps.canOpenLocationSettings) {
+                    AmberButton("Открыть настройки геолокации", Modifier.fillMaxWidth()) {
+                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                if (gps.needsPrecisePermission) {
+                    AmberButton("Разрешить точную геолокацию", Modifier.fillMaxWidth()) {
+                        requestLocation()
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                .setData(Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
+            }
             if (info != null) {
                 Text("Батарея %.1f В · %+.1f А · %+.0f Вт".format(info.packVoltageV, info.currentA, info.powerW).replace('.', ','), color = palette.text)
             }
@@ -349,7 +418,7 @@ private fun DrivePane(viewModel: BmsViewModel, state: BmsUiState, requestLocatio
                     } else if (!state.demoMode && !state.connected) {
                         viewModel.showNeedConnection("Запись трека")
                     } else if (!state.demoMode) {
-                        requestLocation(Manifest.permission.ACCESS_FINE_LOCATION)
+                        if (fineGranted) viewModel.startTrip() else requestTrackLocation()
                     } else {
                         viewModel.startTrip()
                     }
