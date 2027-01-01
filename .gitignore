@@ -11,6 +11,12 @@
 *.apk
 *.ap_
 *.aab
+keystore/
+*.jks
+*.keystore
+*.jks.base64
+signing-secrets/
+local-signing/
 *.dex
 *.class
 bin/
