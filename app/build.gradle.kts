@@ -5,6 +5,8 @@ plugins {
     id("app.cash.paparazzi")
 }
 
+val unsignedRelease = (findProperty("unsignedRelease") as String?) == "true"
+
 android {
     namespace = "com.sonic934.jbdbms"
     compileSdk = 35
@@ -12,34 +14,27 @@ android {
     defaultConfig {
         // Совпадает с уже установленным OTA-пакетом com.sonic934.jbdbms.debug
         applicationId = "com.sonic934.jbdbms.debug"
-        minSdk = 26
+        // APK Signature Scheme v3 rotation is verified from Android 9 (API 28).
+        minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.2.2"
+        versionCode = 10
+        versionName = "2.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    signingConfigs {
-        create("ota") {
-            storeFile = rootProject.file("keystore/jbd-bms.jks")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("ota")
+            // CI re-signs the unsigned APK with apksigner and the v3 rotation lineage.
+            signingConfig = if (unsignedRelease) null else signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
         }
         debug {
-            signingConfig = signingConfigs.getByName("ota")
+            // Local debug builds use the SDK debug keystore. OTA releases are signed in CI.
         }
     }
 

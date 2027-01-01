@@ -25,14 +25,38 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Grant execute permission for scripts
+        run: chmod +x gradlew scripts/*.sh
 
-      - name: Test and assemble signed release APK
-        run: ./gradlew test assembleRelease --stacktrace
+      - name: Test and assemble unsigned release APK
+        run: ./gradlew test assembleRelease -PunsignedRelease=true --stacktrace
 
-      - name: Prepare release asset
-        run: cp app/build/outputs/apk/release/app-release.apk jbd-bms-app.apk
+      - name: Sign with rotated release key
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_LINEAGE_B64: ${{ secrets.SIGNING_LINEAGE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_KEYSTORE_B64}" ] || [ -z "${SIGNING_STORE_PASSWORD}" ] || [ -z "${SIGNING_KEY_ALIAS}" ] || [ -z "${SIGNING_KEY_PASSWORD}" ]; then
+            echo "Missing GitHub Actions secrets for the rotated release key. See SIGNING.md."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/signing"
+          echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/release.jks"
+          export SIGNING_KEYSTORE_FILE="$RUNNER_TEMP/signing/release.jks"
+          if [ -n "${SIGNING_LINEAGE_B64}" ]; then
+            echo "$SIGNING_LINEAGE_B64" | base64 -d > "$RUNNER_TEMP/signing/lineage.bin"
+            export SIGNING_LINEAGE_FILE="$RUNNER_TEMP/signing/lineage.bin"
+          fi
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED" ]; then
+            UNSIGNED="app/build/outputs/apk/release/app-release.apk"
+          fi
+          scripts/sign-release-apk.sh "$UNSIGNED" jbd-bms-app.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
